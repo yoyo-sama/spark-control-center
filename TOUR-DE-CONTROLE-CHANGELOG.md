@@ -612,3 +612,13 @@ dans Chromium avec un faux `/proc` et un faux `nvidia-smi` ; aller-retour demand
    une mémoire par processus sur le GB10 (sinon les segments CUDA restent vides) et comparer la barre à
    `free -h`.
 3. Cliquer « Drop page cache » : le cache récupérable doit chuter et « Last drop » afficher les Go libérés.
+
+## 2026-12-11 — Préréglages du plafond GPU (lot 1 MyDGX, point 3)
+
+La PR #10 (mémoire unifiée) est mergée le 2026-12-11. MyDGX n'offre que deux plafonds GPU fixes
+(`gb10-clock-cap.sh` : 2200 MHz « balanced », 1800 MHz « efficient ») ; ici le plafond reste libre, et les
+deux valeurs deviennent des boutons « Balanced · 2200 » / « Efficient · 1800 » sous le champ de la carte
+« GPU clock cap ». Ils **remplissent seulement le champ** : l'application passe toujours par « Apply » et
+le pipeline désiré / réel, donc rien n'est posé sans clic explicite. Le bouton correspondant à la valeur
+saisie est mis en évidence. Une ligne ajoute la mesure du forum NVIDIA (1800 MHz = meilleure énergie par
+token en décodage, limité par la bande passante mémoire). Frontend seul (`Gb10.tsx`), aucun fichier hôte.

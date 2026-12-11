@@ -2,8 +2,8 @@
 
 > Document de passation : tout ce qu'un autre assistant (ou un humain) doit savoir pour reprendre le projet
 > à froid. **À tenir à jour à chaque changement notable** (voir `CLAUDE.md`).
-> Dernière mise à jour : 2026-12-11, sur `main` = `25a0591` (merge de la PR #9, santé SMART) ; branche
-> `claude/project-thread-yeefdq` = carte mémoire unifiée + vidage du cache (lot 1 MyDGX, point 2).
+> Dernière mise à jour : 2026-12-11, sur `main` = `927874a` (merge de la PR #10, mémoire unifiée) ; branche
+> `claude/project-thread-yeefdq` = préréglages du plafond GPU (lot 1 MyDGX, point 3).
 
 ## 1. En une phrase
 
@@ -110,8 +110,8 @@ host/
   - `/usr/local/sbin/dgx-updates.sh` + `dgx-updates.{service,timer}`.
   - `/usr/local/sbin/nvme-smart.py` + `nvme-smart.{service,timer}` : PR #9 mergée, **installation par
     Lionel non confirmée** (commandes dans « Santé du stockage » du README).
-  - `gb10-drop-caches.{path,service}` + `apply.py` avec `--drop-caches` : branche en cours, à installer
-    après merge (README, « Réglages GB10 »).
+  - `gb10-drop-caches.{path,service}` + `apply.py` avec `--drop-caches` : PR #10 mergée, **installation par
+    Lionel non confirmée** (README, « Réglages GB10 »).
   - Après un changement de `apply.py`, d'une unité ou de `dgx-updates.sh` : réinstaller puis
     `sudo systemctl daemon-reload`. Un `git pull` seul ne suffit pas pour ces fichiers.
 
@@ -170,7 +170,8 @@ conteneur non privilégié ; défaut plafond GPU 2100 MHz, CPU 3000 MHz suggér�
 
 | PR | Branche | État |
 |---|---|---|
-| #10 Mémoire unifiée | `claude/project-thread-yeefdq` | Ouverte. Lot 1 MyDGX, point 2. Carte « Unified memory » + bouton « Drop page cache » (`apply.py --drop-caches`, nouvelles unités `gb10-drop-caches.*`). Après merge : réinstaller `apply.py`, installer les unités, jouer le test « ⏳ mémoire unifiée » du changelog. |
+| #11 Préréglages GPU | `claude/project-thread-yeefdq` | Ouverte. Lot 1 MyDGX, point 3. Boutons « Balanced · 2200 » / « Efficient · 1800 » qui remplissent le champ du plafond GPU (Apply reste nécessaire). Frontend seul : un rebuild suffit. |
+| #10 Mémoire unifiée | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`927874a`). Lot 1 MyDGX, point 2. Carte « Unified memory » + bouton « Drop page cache » (`apply.py --drop-caches`, nouvelles unités `gb10-drop-caches.*`). Après merge : réinstaller `apply.py`, installer les unités, jouer le test « ⏳ mémoire unifiée » du changelog. |
 | #9 Santé SMART NVMe | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`25a0591`). Lot 1 MyDGX, point 1. Timer hôte `nvme-smart` + bloc « Health (SMART) » dans la carte Storage + règle `nvme-health`. Après merge : installer le timer avec `sudo` et jouer le test « ⏳ santé SMART » du changelog. |
 | #4 Plafond CPU X925 | `claude/project-thread-87ri6q` | **Mergée** 2026-11-13, déployée sur le GB10 le 2026-11-14. **Jamais appliquée** : Lionel doit cliquer `Apply` à 3000 dans la carte « CPU clock cap » puis suivre le protocole « ⏳ TEST EN ATTENTE — plafond CPU » du changelog. |
 | #8 Carte « Storage » | `claude/project-thread-minxlp` | **Mergée** 2026-11-23, déployée sur le GB10 (rendu vérifié). Lecture seule : modèle, techno, interface, capacité, espace libre par partition. |
@@ -199,7 +200,7 @@ checkout de `~/Téléchargements`) ; l'essentiel est repris dans le document de 
 - Test manuel du plafond GPU sur le GB10 (voir plus haut). Le fil NVIDIA situe l'optimum Wh/token vers
   1800 MHz.
 - Module Agents : planification pas encore commencée.
-- Suite du lot 1 MyDGX (points 3 à 8, voir § 6).
+- Suite du lot 1 MyDGX (points 4 à 8, voir § 6).
 
 ## 9. Tester
 
