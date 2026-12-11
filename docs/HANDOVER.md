@@ -170,7 +170,7 @@ conteneur non privilégié ; défaut plafond GPU 2100 MHz, CPU 3000 MHz suggér�
 
 | PR | Branche | État |
 |---|---|---|
-| (à ouvrir) Mémoire unifiée | `claude/project-thread-yeefdq` | Lot 1 MyDGX, point 2. Carte « Unified memory » + bouton « Drop page cache » (`apply.py --drop-caches`, nouvelles unités `gb10-drop-caches.*`). Après merge : réinstaller `apply.py`, installer les unités, jouer le test « ⏳ mémoire unifiée » du changelog. |
+| #10 Mémoire unifiée | `claude/project-thread-yeefdq` | Ouverte. Lot 1 MyDGX, point 2. Carte « Unified memory » + bouton « Drop page cache » (`apply.py --drop-caches`, nouvelles unités `gb10-drop-caches.*`). Après merge : réinstaller `apply.py`, installer les unités, jouer le test « ⏳ mémoire unifiée » du changelog. |
 | #9 Santé SMART NVMe | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`25a0591`). Lot 1 MyDGX, point 1. Timer hôte `nvme-smart` + bloc « Health (SMART) » dans la carte Storage + règle `nvme-health`. Après merge : installer le timer avec `sudo` et jouer le test « ⏳ santé SMART » du changelog. |
 | #4 Plafond CPU X925 | `claude/project-thread-87ri6q` | **Mergée** 2026-11-13, déployée sur le GB10 le 2026-11-14. **Jamais appliquée** : Lionel doit cliquer `Apply` à 3000 dans la carte « CPU clock cap » puis suivre le protocole « ⏳ TEST EN ATTENTE — plafond CPU » du changelog. |
 | #8 Carte « Storage » | `claude/project-thread-minxlp` | **Mergée** 2026-11-23, déployée sur le GB10 (rendu vérifié). Lecture seule : modèle, techno, interface, capacité, espace libre par partition. |
