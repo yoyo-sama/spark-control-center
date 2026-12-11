@@ -764,7 +764,7 @@ Fichiers : `host/dgx-health/{dgx-health.py,dgx-health.service,test_dgx_health.py
 `host/gb10-tuning/{apply.py,test_apply.py,gb10-reboot.path,gb10-reboot.service}` (neuves),
 `backend/{storage.js,storage.test.js,reboot.js,reboot.test.js,gb10.js,audit.js}`,
 `frontend/src/components/{StorageCard.tsx,RebootCard.tsx,Gb10.tsx}`, `types.ts`. Vérifié en local : tests
-(node 117, apply.py cas 14, dgx-health 6/6), API (400 sans confirmation, 202, 409, annulation), dry-run de
+(node 116, apply.py cas 14, dgx-health 6/6), API (400 sans confirmation, 202, 409, annulation), dry-run de
 `apply.py --reboot`, captures des deux cartes.
 
 ## ⏳ TEST EN ATTENTE — espace disque et redémarrage sur le GB10 (posé le 2026-12-11, non joué)
