@@ -133,4 +133,16 @@ module.exports = [
     action: null,
     detect: (f) => Array.isArray(f.nvmeHealth) && f.nvmeHealth.length > 0,
   },
+  {
+    id: 'platform-health',
+    // Fed by health.js (nvidia-smi, loaded module, Docker runtimes + the dgx-health snapshot).
+    severity: (f) => (f.platformHealth.some((c) => c.status === 'critical') ? 'high' : 'medium'),
+    target: 'host',
+    title: 'Platform health check failing',
+    why: (f) =>
+      f.platformHealth.map((c) => `${c.label}: ${c.value}${c.detail ? `. ${c.detail.replace(/\.?$/, '.')}` : '.'}`).join(' ') +
+      ' Details in the GB10 tab, Platform health card.',
+    action: null,
+    detect: (f) => Array.isArray(f.platformHealth) && f.platformHealth.length > 0,
+  },
 ];

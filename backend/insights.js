@@ -7,6 +7,7 @@ const { APPS } = require('./apps');
 const RULES = require('./rules');
 const { readSummary } = require('./updates');
 const { readStorage } = require('./storage');
+const health = require('./health');
 
 const router = express.Router();
 const docker = new Docker({ socketPath: '/var/run/docker.sock' });
@@ -99,6 +100,15 @@ function nvmeHealthFacts() {
   }
 }
 
+// Platform checks in warning or critical state ("unknown" is not a problem to report).
+async function platformHealthFacts() {
+  try {
+    return (await health.collect()).checks.filter((c) => c.status === 'warning' || c.status === 'critical');
+  } catch {
+    return [];
+  }
+}
+
 async function collectFacts() {
   const facts = {
     gpuClockCapSet: gpuClockCapSet(),
@@ -106,6 +116,7 @@ async function collectFacts() {
     updates: updatesFacts(),
     portConflicts: await portConflictsFacts(),
     nvmeHealth: nvmeHealthFacts(),
+    platformHealth: await platformHealthFacts(),
   };
   for (const app of APPS) facts[app.id] = await app.facts();
   return facts;

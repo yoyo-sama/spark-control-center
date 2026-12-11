@@ -622,3 +622,36 @@ deux valeurs deviennent des boutons « Balanced · 2200 » / « Efficient · 180
 le pipeline désiré / réel, donc rien n'est posé sans clic explicite. Le bouton correspondant à la valeur
 saisie est mis en évidence. Une ligne ajoute la mesure du forum NVIDIA (1800 MHz = meilleure énergie par
 token en décodage, limité par la bande passante mémoire). Frontend seul (`Gb10.tsx`), aucun fichier hôte.
+
+## 2026-12-11 — Carte « Platform health » (lot 1 MyDGX, point 4)
+
+La PR #11 (préréglages GPU) est mergée le 2026-12-11. Point 4 : un centre de santé inspiré de l'onglet
+« Platform / Health Center » de MyDGX, en lecture seule, en tête de la page GB10.
+
+**Deux sources.** Ce que le conteneur lit seul (`backend/health.js`, `GET /api/health`, mémo 10 s) : OS
+et build DGX, noyau, `nvidia-smi` sans argument (versions pilote et CUDA, ou son message d'erreur),
+`/host/sys/module/nvidia/version` (module réellement chargé), runtimes Docker. Ce qui demande root
+(`journalctl -k`, `dkms`) ou des chemins de l'hôte (`/var/run/reboot-required`, `/usr/local/cuda`) passe
+par un nouveau timer hôte à sens unique, `dgx-health.timer` (boot + 15 min) → `dgx-health.py` →
+`/var/lib/spark-control-center/health.json`, sur le modèle de `nvme-smart`.
+
+**Règles** (`buildChecks`, fonction pure) : critique si `nvidia-smi` échoue ou si un Xid matériel/firmware
+apparaît (48, 63, 64, 74, 79, 92, 94, 95, 119, 120) ; avertissement si le module chargé est plus ancien que
+le pilote installé (redémarrer), si le runtime Docker `nvidia` manque (avec la commande `nvidia-ctk`), Xid
+applicatif, module DKMS pas « installed », redémarrage requis, unités systemd en échec, `dpkg --audit` non
+vide. Sans timer, les lignes de l'hôte sont « unknown » avec l'indication d'installation. La règle Insights
+`platform-health` reprend les lignes en avertissement ou critiques.
+
+Fichiers : `host/dgx-health/{dgx-health.py,test_dgx_health.py,dgx-health.service,dgx-health.timer}`
+(neufs, 3 tests avec faux outils), `backend/health.js` (+ `health.test.js`, 8 tests), `machine.js`
+(exporte `getOsInfo` / `readDgxRelease`), `index.js`, `rules.js`, `insights.js`,
+`frontend/src/components/HealthCard.tsx`, `Gb10.tsx`, `types.ts`. Rendu vérifié dans Chromium avec un
+faux `nvidia-smi` et un instantané factice.
+
+## ⏳ TEST EN ATTENTE — centre de santé sur le GB10 (posé le 2026-12-11, non joué)
+
+1. Installer le timer (README, « Santé de la plateforme »), puis `sudo systemctl start dgx-health.service`
+   et `cat /var/lib/spark-control-center/health.json`.
+2. Vérifier que `journalctl -k --since -7d | grep Xid` et la ligne « Xid errors » concordent, et que
+   `dkms status` correspond à la ligne DKMS (ou « dkms not installed » si les modules sont précompilés).
+3. Vérifier que « Container GPU runtime » voit bien `nvidia` (`docker info | grep -i runtimes`).

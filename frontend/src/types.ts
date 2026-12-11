@@ -521,3 +521,17 @@ export interface MemoryInfo {
     } | null;
   };
 }
+
+export interface HealthCheck {
+  group: string;
+  id: string;
+  label: string;
+  status: 'ok' | 'warning' | 'critical' | 'unknown';
+  value: string;
+  detail: string | null;
+}
+
+export interface HealthInfo {
+  checks: HealthCheck[];
+  snapshot: { installed: boolean; generatedAt: string | null; stale: boolean };
+}

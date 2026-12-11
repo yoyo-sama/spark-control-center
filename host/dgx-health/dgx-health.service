@@ -1,0 +1,6 @@
+[Unit]
+Description=Snapshot platform health (Xid, DKMS, reboot, failed units) for Spark Control Center
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/dgx-health.py

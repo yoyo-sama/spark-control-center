@@ -110,3 +110,20 @@ test('nvme-health: critical drive is high severity and named with its reasons', 
   assert.match(nvmeRule.why(f), /\/dev\/nvme0n1 \(2500 Micron 2048GB\): spare capacity below threshold\. \/dev\/nvme1n1: 2 media errors\./);
   assert.strictEqual(nvmeRule.severity({ nvmeHealth: [f.nvmeHealth[1]] }), 'medium');
 });
+
+const platformRule = rules.find((r) => r.id === 'platform-health');
+
+test('platform-health: silent without failing checks, high when one is critical', () => {
+  assert.strictEqual(platformRule.detect({}), false);
+  assert.strictEqual(platformRule.detect({ platformHealth: [] }), false);
+  const f = {
+    platformHealth: [
+      { label: 'Driver', value: 'nvidia-smi failed', status: 'critical', detail: 'Driver/library version mismatch' },
+      { label: 'Reboot required', value: 'yes', status: 'warning', detail: null },
+    ],
+  };
+  assert.strictEqual(platformRule.detect(f), true);
+  assert.strictEqual(platformRule.severity(f), 'high');
+  assert.strictEqual(platformRule.severity({ platformHealth: [f.platformHealth[1]] }), 'medium');
+  assert.match(platformRule.why(f), /^Driver: nvidia-smi failed\. Driver\/library version mismatch\. Reboot required: yes\./);
+});
