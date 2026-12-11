@@ -14,6 +14,7 @@ The sidebar has four sections:
   - **Platform health** (read-only): OS and DGX build, kernel, NVIDIA driver (and whether the loaded module matches it), CUDA, Docker's nvidia runtime, Xid errors of the last 7 days, DKMS modules, reboot required, failed services, half-installed packages; also raised in Insights
   - **Firmware** (read-only): firmware versions known to fwupd with pending updates, ConnectX adapters (model, firmware, PSID, ports) read from sysfs, and the installed versions of the key platform packages (kernel, NVIDIA driver, CUDA, Docker, toolkit, DGX packages)
   - **History**: one telemetry sample a minute kept 7 days (CPU, memory, GPU utilization / power / temperature, hottest thermal zone, network, disk I/O), 1 h / 6 h / 24 h / 7 d windows with backward navigation, average and peak per window
+  - **Activity log**: every change made through the console (GB10 settings, cache drops, container actions, deploys, config / port / skill edits) with its outcome, time and client; only allow-listed details are kept (desired values, deploy repo without credentials, backup paths), never tokens or file contents
   - **Thermal & fans** (read-only): RPM of both ACPI fans, the ACPI thermal zones (SoC, GPU, CPU clusters, uncore) and the BIOS / Embedded Controller versions — exposed since BIOS 5.0; the fans stay driven by the EC
   - **Storage** (read-only): model, technology (NVMe SSD / SSD / HDD) and interface (PCIe generation and lanes), capacity, temperature of each disk, plus mount point, filesystem and free space per partition, and NVMe **SMART health** (wear, spare, media errors, power-on hours, unsafe shutdowns, data read/written) through a host timer
   - **Unified memory**: one bar splitting the shared CPU/GPU memory into each CUDA process (with its container), other use, reclaimable page cache and free memory, the largest processes, and a **Drop page cache** button applied by the host
@@ -108,7 +109,7 @@ docker compose up -d --build
 `docker compose up -d --build` takes care of everything: it rebuilds the single image from the new sources (frontend + backend), stops the outdated container and starts a new one, reusing the settings from `docker-compose.yml` (Docker socket, `pid: host`, GPU reservation, port mapping).
 
 The update is safe for your environment:
-- the only state the application writes is the **telemetry history** (one JSON Lines file per day, 7 days) in the `scc-data` named volume: it survives `docker compose up -d --build`; `docker volume rm spark-control-center_scc-data` (app stopped) erases it. No database, nothing else to back up
+- the only state the application writes is the **telemetry history** (one JSON Lines file per day, 7 days) and the **activity log** (`audit.jsonl`, rotated at 1 MB, one older file kept) in the `scc-data` named volume: it survives `docker compose up -d --build`; `docker volume rm spark-control-center_scc-data` (app stopped) erases it. No database, nothing else to back up
 - the containers it manages are **not affected** — they keep running during the update
 - your theme preference is stored in the browser and survives updates
 
@@ -306,6 +307,7 @@ sudo rm /usr/local/sbin/nvme-smart.py /etc/systemd/system/nvme-smart.service /et
 │   ├── index.js        # REST API, WebSocket exec, GitHub deploy, static serving
 │   ├── firmware.js     # Firmware (fwupd, ConnectX) and installed versions
 │   ├── history.js      # Telemetry history (1-min sampler, JSONL per day, 7 days)
+│   ├── audit.js        # Activity log (middleware on every changing request)
 │   ├── health.js       # Platform health checks
 │   ├── memory.js       # Unified memory view + page cache drop request
 │   ├── gb10.js         # GB10 desired/actual state
@@ -366,6 +368,7 @@ sudo rm /usr/local/sbin/nvme-smart.py /etc/systemd/system/nvme-smart.service /et
 | GET | `/api/health` | Platform health checks (driver, CUDA, Xid, DKMS, reboot, services, packages) |
 | GET | `/api/firmware` | Firmware (fwupd devices and pending updates, ConnectX adapters) and installed versions of key packages |
 | GET | `/api/history?range=1h\|6h\|24h\|7d&end=<ms>` | Telemetry history of the window, downsampled to at most 360 points (average and max each) |
+| GET | `/api/audit?limit=200` | Activity log, newest first |
 | GET | `/api/machine` | Machine identity |
 | GET | `/api/updates` | System updates (apt) |
 | WS | `/api/exec/:id` | Interactive terminal |

@@ -564,3 +564,17 @@ export interface HistoryInfo {
   points: ({ t: number } & Record<string, number | null>)[];
   summary: Record<HistoryField, { avg: number; max: number } | null>;
 }
+
+export interface AuditEntry {
+  t: number;
+  action: string;
+  target: string | null;
+  method: string;
+  path: string;
+  status: number;
+  ok: boolean;
+  ms: number;
+  detail: Record<string, string | number | boolean | null> | null;
+  error: string | null;
+  client: string | null;
+}

@@ -21,6 +21,7 @@ const { router: machineRouter } = require('./machine');
 const { router: healthRouter } = require('./health');
 const { router: firmwareRouter } = require('./firmware');
 const history = require('./history');
+const audit = require('./audit');
 const { router: updatesRouter } = require('./updates');
 
 const app = express();
@@ -28,6 +29,11 @@ const docker = new Docker({ socketPath: '/var/run/docker.sock' });
 
 app.use(express.json());
 app.use(compression());
+// Audit trail of every change made through the API (see audit.js). Container ids are
+// resolved to names before the handler runs, so a deleted container keeps its name.
+app.use(audit.middleware({
+  resolveName: async (id) => (await docker.getContainer(id).inspect()).Name.replace(/^\//, ''),
+}));
 
 const deploys = new Map();
 
@@ -481,6 +487,7 @@ app.use('/api/machine', machineRouter);
 app.use('/api/health', healthRouter);
 app.use('/api/firmware', firmwareRouter);
 app.use('/api/history', history.router);
+app.use('/api/audit', audit.router);
 app.use('/api/updates', updatesRouter);
 
 // JSON 404 for unknown API routes

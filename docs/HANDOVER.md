@@ -2,8 +2,8 @@
 
 > Document de passation : tout ce qu'un autre assistant (ou un humain) doit savoir pour reprendre le projet
 > à froid. **À tenir à jour à chaque changement notable** (voir `CLAUDE.md`).
-> Dernière mise à jour : 2026-12-11, sur `main` = `d83b67e` (merge de la PR #12, centre de santé) ; branche
-> `claude/project-thread-yeefdq` = firmware et versions installées (lot 1 MyDGX, point 5).
+> Dernière mise à jour : 2026-12-11, sur `main` = `d149415` (merge de la PR #13, firmware + historique) ;
+> branche `claude/project-thread-yeefdq` = journal d'activité (lot 1 MyDGX, point 7).
 
 ## 1. En une phrase
 
@@ -42,7 +42,7 @@ Node/Express qui sert l'API, le WebSocket du terminal et le frontend statique bu
 | Frontend | React 19, Vite, TypeScript, Tailwind v4, xterm.js, Recharts, Lucide |
 | Backend | Node.js, Express 5, dockerode, ws, SSE |
 | Image | `Dockerfile` multi-stage, base **`node:20-slim`** (aucun usage de `node:sqlite` : l'historique est en JSONL, choix de Lionel du 2026-12-11) |
-| État | Seul état écrit : l'historique de télémétrie, `/data/history/telemetry-AAAA-MM-JJ.jsonl` dans le volume nommé `scc-data` (1 échantillon/min, 7 jours) |
+| État | Seuls états écrits, dans le volume nommé `scc-data` : historique de télémétrie (`/data/history/telemetry-AAAA-MM-JJ.jsonl`, 1 échantillon/min, 7 jours) et journal d'activité (`/data/audit/audit.jsonl`, rotation à 1 Mo) |
 | Hôte | scripts + unités systemd sous `host/`, installés à la main par Lionel |
 
 Points clés de `docker-compose.yml` : bind **`127.0.0.1:8081:3001`** (pas d'authentification, choix assumé),
@@ -60,6 +60,8 @@ backend/
   firmware.js   GET /api/firmware : cartes ConnectX (sysfs) + appareils fwupd et paquets clés (health.json)
   history.js    GET /api/history : échantillonneur 1 min (démarré par index.js) → JSONL par jour, purge 7 j,
                 fenêtres 1h/6h/24h/7d réduites à 360 points (moyenne + max)
+  audit.js      middleware (index.js) : chaque POST/PUT/PATCH/DELETE /api hors /preview → audit.jsonl ;
+                GET /api/audit ; détails en liste blanche seulement
   health.js     GET /api/health : contrôles de santé (nvidia-smi, module chargé, runtimes Docker + health.json)
   memory.js     GET /api/gb10/memory : mémoire unifiée (meminfo + processus CUDA de nvidia-smi) ;
                 POST /api/gb10/memory/drop-caches : dépose drop-caches.request pour l'hôte
@@ -182,7 +184,8 @@ conteneur non privilégié ; défaut plafond GPU 2100 MHz, CPU 3000 MHz suggér�
 
 | PR | Branche | État |
 |---|---|---|
-| #13 Firmware + historique | `claude/project-thread-yeefdq` | Ouverte. Lot 1 MyDGX, points 5 et 6 (historique de télémétrie JSONL, volume `scc-data`, ajouté à la même PR). Carte « Firmware » (fwupd + mises à jour en attente, ConnectX via sysfs, versions installées repliables) + `GET /api/firmware` + règle `firmware-update-pending`. `dgx-health.py` étendu : le réinstaller après merge. |
+| (à ouvrir) Journal d'activité | `claude/project-thread-yeefdq` | Lot 1 MyDGX, point 7. Middleware d'audit + carte « Activity log » en bas de la page GB10. Rebuild seul, aucun fichier hôte. |
+| #13 Firmware + historique | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`d149415`). Lot 1 MyDGX, points 5 et 6 (historique de télémétrie JSONL, volume `scc-data`, ajouté à la même PR). Carte « Firmware » (fwupd + mises à jour en attente, ConnectX via sysfs, versions installées repliables) + `GET /api/firmware` + règle `firmware-update-pending`. `dgx-health.py` étendu : le réinstaller après merge. |
 | #12 Centre de santé | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`d83b67e`). Lot 1 MyDGX, point 4. Carte « Platform health » + `GET /api/health` + timer hôte `dgx-health` + règle Insights `platform-health`. Après merge : installer le timer, jouer le test « ⏳ centre de santé » du changelog. |
 | #11 Préréglages GPU | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`17bd97c`). Lot 1 MyDGX, point 3. Boutons « Balanced · 2200 » / « Efficient · 1800 » qui remplissent le champ du plafond GPU (Apply reste nécessaire). Frontend seul : un rebuild suffit. |
 | #10 Mémoire unifiée | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`927874a`). Lot 1 MyDGX, point 2. Carte « Unified memory » + bouton « Drop page cache » (`apply.py --drop-caches`, nouvelles unités `gb10-drop-caches.*`). Après merge : réinstaller `apply.py`, installer les unités, jouer le test « ⏳ mémoire unifiée » du changelog. |
@@ -214,8 +217,8 @@ checkout de `~/Téléchargements`) ; l'essentiel est repris dans le document de 
 - Test manuel du plafond GPU sur le GB10 (voir plus haut). Le fil NVIDIA situe l'optimum Wh/token vers
   1800 MHz.
 - Module Agents : planification pas encore commencée.
-- Suite du lot 1 MyDGX (points 7 et 8, voir § 6) : journal d'audit, répartition de l'espace disque et
-  redémarrage après refroidissement GPU.
+- Fin du lot 1 MyDGX (point 8, voir § 6) : répartition de l'espace disque et redémarrage après
+  refroidissement GPU.
 
 ## 9. Tester
 
