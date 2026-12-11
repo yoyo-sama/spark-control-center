@@ -9,6 +9,10 @@
 //                                 is EACCES without CAP_SYS_PTRACE), but any bind mount from the
 //                                 same partition (e.g. /etc/gb10-tuning) reports the whole
 //                                 filesystem. A partition with no such bind keeps null sizes.
+// - /var/lib/spark-control-center/nvme-smart.json
+//                                 NVMe SMART / health log, written by the host's nvme-smart.timer
+//                                 (host/nvme-smart/): the log page needs root, so the container
+//                                 only reads the snapshot. Missing file = no health block.
 const fs = require('fs');
 const path = require('path');
 
@@ -189,12 +193,78 @@ function readPartitions(blockDir, name, hostMounts, selfMounts, statfs) {
   });
 }
 
+const SMART_FILE = () => process.env.NVME_SMART_JSON || '/var/lib/spark-control-center/nvme-smart.json';
+// The timer runs every 15 min: past an hour, the snapshot says the timer stopped.
+const SMART_STALE_MS = 60 * 60 * 1000;
+// One NVMe "data unit" is 1000 sectors of 512 bytes (NVMe base spec, SMART log).
+const DATA_UNIT_BYTES = 512000;
+
+function readSmartFile(file) {
+  try {
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return data && typeof data === 'object' && Array.isArray(data.devices) ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+function int(v) {
+  return Number.isInteger(v) && v >= 0 ? v : null;
+}
+
+// ok / warning / critical, and the reasons, from the normalized log. Thresholds:
+// - critical: the drive's own critical warning bits, or spare below the vendor threshold;
+// - warning: media errors, 80 % of rated endurance used, time spent past the critical temperature.
+function assessHealth(s) {
+  const critical = [];
+  const warning = [];
+  if (s.criticalWarning) critical.push('critical warning raised by the drive');
+  if (s.availableSparePct !== null && s.spareThresholdPct !== null && s.availableSparePct < s.spareThresholdPct) {
+    critical.push('spare capacity below threshold');
+  }
+  if (s.mediaErrors) warning.push(`${s.mediaErrors} media error${s.mediaErrors > 1 ? 's' : ''}`);
+  if (s.percentUsed !== null && s.percentUsed >= 80) warning.push(`${s.percentUsed} % of rated endurance used`);
+  if (s.criticalTempMinutes) warning.push(`${s.criticalTempMinutes} min above critical temperature`);
+  return {
+    status: critical.length ? 'critical' : warning.length ? 'warning' : 'ok',
+    reasons: [...critical, ...warning],
+  };
+}
+
+// nvme0n1 -> the nvme0 entry of the snapshot, normalized; null when absent or empty.
+function diskHealth(name, snapshot, now) {
+  const m = name.match(/^(nvme\d+)n\d+$/);
+  if (!m || !snapshot) return null;
+  const entry = snapshot.devices.find((d) => d && d.name === m[1]);
+  if (!entry || !entry.smart || typeof entry.smart !== 'object') return null;
+  const raw = entry.smart;
+  const keys = [
+    'criticalWarning', 'availableSparePct', 'spareThresholdPct', 'percentUsed', 'powerCycles', 'powerOnHours',
+    'unsafeShutdowns', 'mediaErrors', 'errorLogEntries', 'warningTempMinutes', 'criticalTempMinutes',
+  ];
+  const s = Object.fromEntries(keys.map((k) => [k, int(raw[k])]));
+  const generated = Date.parse(snapshot.generatedAt);
+  return {
+    ...assessHealth(s),
+    ...s,
+    temperatureC: Number.isFinite(raw.temperatureC) ? raw.temperatureC : null,
+    bytesRead: int(raw.dataUnitsRead) === null ? null : raw.dataUnitsRead * DATA_UNIT_BYTES,
+    bytesWritten: int(raw.dataUnitsWritten) === null ? null : raw.dataUnitsWritten * DATA_UNIT_BYTES,
+    source: typeof entry.source === 'string' ? entry.source : null,
+    generatedAt: Number.isFinite(generated) ? new Date(generated).toISOString() : null,
+    stale: !Number.isFinite(generated) || now - generated > SMART_STALE_MS,
+  };
+}
+
 function readStorage({
   sysRoot = process.env.HOST_SYS || '/host/sys',
   hostMountinfo = '/proc/1/mountinfo',
   selfMountinfo = '/proc/self/mountinfo',
   statfs = fs.statfsSync,
+  smartFile = SMART_FILE(),
+  now = Date.now(),
 } = {}) {
+  const snapshot = readSmartFile(smartFile);
   const blockDir = path.join(sysRoot, 'block');
   const hostMounts = readMountinfo(hostMountinfo);
   const selfMounts = readMountinfo(selfMountinfo);
@@ -210,9 +280,17 @@ function readStorage({
       sizeBytes: sectors * 512, // sysfs size is always in 512-byte units
       freeBytes: known.length ? known.reduce((s, p) => s + p.freeBytes, 0) : null,
       partitions,
+      health: diskHealth(name, snapshot, now),
     });
   }
-  return { disks };
+  return {
+    disks,
+    // installed = the host timer has written a snapshot; tools = what it found to read SMART.
+    smart: {
+      installed: snapshot !== null,
+      tools: snapshot && Array.isArray(snapshot.tools) ? snapshot.tools.filter((t) => typeof t === 'string') : [],
+    },
+  };
 }
 
-module.exports = { readStorage, parseMountinfo, pcieLink };
+module.exports = { readStorage, parseMountinfo, pcieLink, assessHealth };

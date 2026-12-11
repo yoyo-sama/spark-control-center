@@ -12,7 +12,7 @@ La barre latérale comporte quatre sections :
 
 - **GB10** — la vue d'accueil, étiquetée dynamiquement avec le nom de la machine détectée. Réglage GPU et thermique :
   - **Thermique et ventilateurs** (lecture seule) : vitesse des deux ventilateurs ACPI, zones thermiques ACPI (SoC, GPU, clusters CPU, uncore) et versions BIOS / Embedded Controller — exposés depuis le BIOS 5.0 ; les ventilateurs restent pilotés par l'EC
-  - **Stockage** (lecture seule) : modèle, technologie (SSD NVMe / SSD / HDD) et interface (génération et voies PCIe), capacité, température de chaque disque, puis point de montage, système de fichiers et espace libre par partition
+  - **Stockage** (lecture seule) : modèle, technologie (SSD NVMe / SSD / HDD) et interface (génération et voies PCIe), capacité, température de chaque disque, puis point de montage, système de fichiers et espace libre par partition, et **santé SMART** des NVMe (usure, réserve, erreurs média, heures de fonctionnement, arrêts brutaux, volume lu/écrit) via un timer hôte
   - **Réglages** : plafond d'horloge GPU, plafond CPU (cœurs X925), mode persistance, swap, `vm.swappiness`, monitoring thermique
   - **Un interrupteur ne ment jamais** : chaque réglage désiré est comparé à ce que la machine rapporte réellement, avec un état explicite par réglage (`ok`, `pending`, `failed`, `skipped`, `diverged`, `unverified`, `unset`) — certains firmwares GB10 ignorent silencieusement `nvidia-smi -lgc`, et une interface qui se contenterait de renvoyer la demande mentirait
   - **Uniquement ce que vous posez** : les réglages auxquels l'utilisateur n'a pas touché ne sont pas persistés
@@ -237,6 +237,34 @@ sudo rm /usr/local/sbin/dgx-updates.sh /etc/systemd/system/dgx-updates.service /
 
 Sans le timer installé, `/api/updates` renvoie quand même 200 avec `pipelineInstalled: false` et une `note` expliquant l'absence de la liste des paquets — les compteurs de synthèse (qui ne dépendent pas du timer) restent inchangés.
 
+## Santé du stockage
+
+La page SMART d'un NVMe demande root (ioctl d'administration sur `/dev/nvmeN`). Même principe que les mises à jour, **sens unique hôte → app** : `nvme-smart.timer` lance `nvme-smart.py` au boot puis toutes les 15 minutes, qui lit `nvme smart-log -o json` (ou, à défaut, `smartctl -a`) et écrit `/var/lib/spark-control-center/nvme-smart.json`, déjà monté en lecture seule dans le conteneur. L'app ne déclenche rien.
+
+- État **Critique** : bit d'alerte critique levé par le disque, ou réserve sous le seuil du constructeur. **Avertissement** : erreurs média, 80 % de l'endurance nominale consommée, ou temps passé au-delà de la température critique. Un constat apparaît alors aussi dans les Insights.
+- Un instantané de plus d'une heure est signalé « stale » (timer arrêté).
+- « Arrêts brutaux » (`unsafe_shutdowns`) compte chaque coupure sans arrêt propre : freezes et resets forcés compris.
+- Il faut `nvme-cli` (`sudo apt install nvme-cli` s'il manque) ou `smartmontools`.
+
+Idée reprise de [MyDGX](https://github.com/yadox666/MyDGX) (licence MIT), réimplémentée.
+
+### Installation
+
+```bash
+sudo install -m 755 host/nvme-smart/nvme-smart.py /usr/local/sbin/nvme-smart.py
+sudo install -m 644 host/nvme-smart/nvme-smart.service \
+                    host/nvme-smart/nvme-smart.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now nvme-smart.timer
+```
+
+### Désinstallation
+
+```bash
+sudo systemctl disable --now nvme-smart.timer
+sudo rm /usr/local/sbin/nvme-smart.py /etc/systemd/system/nvme-smart.service /etc/systemd/system/nvme-smart.timer
+```
+
 ## Structure
 
 ```
@@ -262,7 +290,8 @@ Sans le timer installé, `/api/updates` renvoie quand même 200 avec `pipelineIn
 │   └── vite.config.ts  # Proxy /api pour le dev local
 ├── host/
 │   ├── gb10-tuning/    # apply.py + son test, unités systemd .path/.service
-│   └── dgx-updates/    # Script de snapshot, service et timer systemd
+│   ├── dgx-updates/    # Script de snapshot, service et timer systemd
+│   └── nvme-smart/     # Snapshot SMART des NVMe (+ son test), service et timer systemd
 ├── Dockerfile          # Image unique multi-stage (build frontend + backend)
 └── docker-compose.yml
 ```
@@ -283,7 +312,7 @@ Sans le timer installé, `/api/updates` renvoie quand même 200 avec `pipelineIn
 | PUT | `/api/gb10/state` | Modifier l'état désiré GB10 |
 | POST | `/api/gb10/reapply` | Redéclencher l'application côté hôte |
 | GET | `/api/gb10/thermal` | Ventilateurs (tr/min, niveau ACPI), zones thermiques, versions BIOS / EC (lecture seule) |
-| GET | `/api/gb10/storage` | Disques (modèle, technologie, interface, capacité, température) et partitions (point de montage, système de fichiers, espace libre), lecture seule |
+| GET | `/api/gb10/storage` | Disques (modèle, technologie, interface, capacité, température) et partitions (point de montage, système de fichiers, espace libre), santé SMART des NVMe, lecture seule |
 | GET | `/api/apps` | Résumé du registre des apps |
 | GET | `/api/apps/:id` | Détail d'une app (détection, facts) |
 | POST | `/api/apps/:id/preview` | Aperçu d'une modification de config (diff + avertissements) |

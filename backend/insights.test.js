@@ -90,3 +90,23 @@ test('rule: two distinct blocked ports each get their own sentence', () => {
   assert.match(why, /a is set to restart automatically/);
   assert.match(why, /b is stopped with restart policy/);
 });
+
+const nvmeRule = rules.find((r) => r.id === 'nvme-health');
+
+test('nvme-health: silent when every drive is ok or no snapshot exists', () => {
+  assert.strictEqual(nvmeRule.detect({}), false);
+  assert.strictEqual(nvmeRule.detect({ nvmeHealth: [] }), false);
+});
+
+test('nvme-health: critical drive is high severity and named with its reasons', () => {
+  const f = {
+    nvmeHealth: [
+      { name: 'nvme0n1', model: '2500 Micron 2048GB', status: 'critical', reasons: ['spare capacity below threshold'] },
+      { name: 'nvme1n1', model: null, status: 'warning', reasons: ['2 media errors'] },
+    ],
+  };
+  assert.strictEqual(nvmeRule.detect(f), true);
+  assert.strictEqual(nvmeRule.severity(f), 'high');
+  assert.match(nvmeRule.why(f), /\/dev\/nvme0n1 \(2500 Micron 2048GB\): spare capacity below threshold\. \/dev\/nvme1n1: 2 media errors\./);
+  assert.strictEqual(nvmeRule.severity({ nvmeHealth: [f.nvmeHealth[1]] }), 'medium');
+});
