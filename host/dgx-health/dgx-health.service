@@ -1,6 +1,9 @@
 [Unit]
-Description=Snapshot platform health (Xid, DKMS, reboot, failed units) for Spark Control Center
+Description=Snapshot platform health (Xid, DKMS, reboot, failed units, firmware, disk usage) for Spark Control Center
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/dgx-health.py
+# du walks the whole disk once an hour: keep it out of the way of real work.
+Nice=19
+IOSchedulingClass=idle

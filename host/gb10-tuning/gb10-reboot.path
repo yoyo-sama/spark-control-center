@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch for a reboot request from Spark Control Center
+
+[Path]
+PathExists=/etc/gb10-tuning/reboot.request
+Unit=gb10-reboot.service
+
+[Install]
+WantedBy=paths.target

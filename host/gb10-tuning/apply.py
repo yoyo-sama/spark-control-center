@@ -288,6 +288,148 @@ def drop_caches(state_dir, dry_run=False, meminfo_path="/proc/meminfo",
     return result
 
 
+# Redemarrage "propre", a la demande depuis l'app (bouton + confirmation). Meme schema
+# que le vidage du cache : l'app depose reboot.request, gb10-reboot.path lance
+# "gb10-apply.py --reboot", qui supprime la demande puis attend que le GPU soit au
+# repos et refroidi (echantillons nvidia-smi toutes les 5 s, 3 de suite sous les
+# seuils), au plus REBOOT_MAX_WAIT_S, avant "systemctl reboot". L'avancement est
+# ecrit dans reboot.result ; reboot.cancel (depose par l'app) annule pendant l'attente.
+# Garde-fou : jamais deux redemarrages a moins de REBOOT_MIN_UPTIME_S de demarrage.
+REBOOT_REQUEST = "reboot.request"
+REBOOT_RESULT = "reboot.result"
+REBOOT_CANCEL = "reboot.cancel"
+REBOOT_MAX_WAIT_S = 300
+REBOOT_POLL_S = 5
+REBOOT_CALM_SAMPLES = 3
+REBOOT_IDLE_UTIL_PCT = 10
+REBOOT_COOL_TEMP_C = 60
+REBOOT_MIN_UPTIME_S = 300
+REBOOT_ARGV = ["systemctl", "reboot"]
+GPU_QUERY_ARGV = ["nvidia-smi", "--query-gpu=utilization.gpu,temperature.gpu,power.draw",
+                  "--format=csv,noheader,nounits"]
+
+
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def sample_gpu():
+    """{"util": %, "tempC": degres, "powerW": W} du premier GPU ; None si nvidia-smi echoue."""
+    try:
+        p = subprocess.run(GPU_QUERY_ARGV, capture_output=True, text=True, timeout=15, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if p.returncode != 0 or not p.stdout.strip():
+        return None
+    parts = [x.strip() for x in p.stdout.strip().splitlines()[0].split(",")]
+    if len(parts) < 3:
+        return None
+    return {"util": _num(parts[0]), "tempC": _num(parts[1]), "powerW": _num(parts[2])}
+
+
+def read_uptime(path="/proc/uptime"):
+    try:
+        with open(path) as f:
+            return float(f.read().split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _calm(s):
+    # [N/A] (valeur non numerique) ne bloque pas : seule une mesure au-dessus du seuil compte.
+    return s is not None and not (s["util"] is not None and s["util"] > REBOOT_IDLE_UTIL_PCT) \
+        and not (s["tempC"] is not None and s["tempC"] > REBOOT_COOL_TEMP_C)
+
+
+def safe_reboot(state_dir, dry_run=False, sample=sample_gpu, sleep=None, clock=None,
+                uptime=read_uptime, reboot_argv=None):
+    """Traite une demande de redemarrage ; retourne le resultat final (ou None sans demande)."""
+    import time
+    sleep = time.sleep if sleep is None else sleep
+    clock = time.time if clock is None else clock
+    reboot_argv = REBOOT_ARGV if reboot_argv is None else reboot_argv
+    request_path = os.path.join(state_dir, REBOOT_REQUEST)
+    result_path = os.path.join(state_dir, REBOOT_RESULT)
+    cancel_path = os.path.join(state_dir, REBOOT_CANCEL)
+    try:
+        with open(request_path) as f:
+            raw = f.read(4096)
+    except OSError:
+        return None
+    # Supprimee d'abord : une demande ne doit jamais survivre au redemarrage qu'elle provoque.
+    try:
+        os.unlink(request_path)
+    except OSError:
+        pass
+    # Une annulation deposee avant cette demande ne compte pas.
+    try:
+        os.unlink(cancel_path)
+    except OSError:
+        pass
+    try:
+        req = json.loads(raw)
+    except ValueError:
+        req = None
+    rid = req.get("id") if isinstance(req, dict) else None
+    if not (isinstance(rid, str) and 0 < len(rid) <= 64 and set(rid) <= DROP_ID_CHARS):
+        rid = None
+    start = clock()
+    result = {"id": rid, "requestedAtEpoch": start, "updatedAt": now_iso(), "dryRun": dry_run,
+              "status": "waiting", "detail": "", "waitedS": 0, "gpu": None}
+
+    def save(**kw):
+        result.update(kw, updatedAt=now_iso(), waitedS=int(clock() - start))
+        write_result(result_path, result)
+        return result
+
+    if rid is None:
+        return save(status="skipped", detail="demande invalide (id attendu [a-z0-9-]{1,64})")
+    up = uptime()
+    if up is not None and up < REBOOT_MIN_UPTIME_S:
+        return save(status="skipped", detail="machine demarree il y a moins de %d s" % REBOOT_MIN_UPTIME_S)
+
+    calm = 0
+    reason = "GPU au repos et refroidi"
+    while True:
+        if os.path.exists(cancel_path):
+            try:
+                os.unlink(cancel_path)
+            except OSError:
+                pass
+            return save(status="cancelled", detail="annule depuis l'app")
+        s = sample()
+        if s is None:
+            # Pas de nvidia-smi exploitable : rien a attendre.
+            reason = "nvidia-smi indisponible, pas d'attente"
+            break
+        calm = calm + 1 if _calm(s) else 0
+        if calm >= REBOOT_CALM_SAMPLES:
+            break
+        if clock() - start >= REBOOT_MAX_WAIT_S:
+            reason = "GPU toujours actif ou chaud apres %d s, redemarrage quand meme" % REBOOT_MAX_WAIT_S
+            break
+        save(status="waiting", gpu=s,
+             detail="attente : GPU <= %d %% et <= %d C (%d/%d)" % (
+                 REBOOT_IDLE_UTIL_PCT, REBOOT_COOL_TEMP_C, calm, REBOOT_CALM_SAMPLES))
+        sleep(REBOOT_POLL_S)
+
+    if dry_run:
+        return save(status="done", gpu=s, detail="dry-run : %s ; %s non execute" % (reason, " ".join(reboot_argv)))
+    save(status="rebooting", gpu=s, detail="%s ; %s" % (reason, " ".join(reboot_argv)))
+    try:
+        os.sync()
+        p = subprocess.run(reboot_argv, capture_output=True, text=True, timeout=60, check=False)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return save(status="failed", detail="%s : %s" % (" ".join(reboot_argv), e))
+    if p.returncode != 0:
+        return save(status="failed", detail="%s : code %d %s" % (" ".join(reboot_argv), p.returncode,
+                                                                 (p.stderr or "").strip()[:200]))
+    return result
+
+
 def main():
     dry_run = "--dry-run" in sys.argv[1:] or os.environ.get("GB10_DRY_RUN") == "1"
     state_dir = os.environ.get("GB10_STATE_DIR", "/etc/gb10-tuning")
@@ -299,6 +441,10 @@ def main():
 
     if "--drop-caches" in sys.argv[1:]:
         drop_caches(state_dir, dry_run=dry_run)
+        return
+
+    if "--reboot" in sys.argv[1:]:
+        safe_reboot(state_dir, dry_run=dry_run)
         return
 
     try:

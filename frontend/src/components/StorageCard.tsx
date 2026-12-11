@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { HardDrive } from 'lucide-react';
-import type { DiskHealth, StorageDisk, StorageInfo } from '../types';
+import type { DiskHealth, DiskUsage, DiskUsageItem, StorageDisk, StorageInfo } from '../types';
 
 const API_BASE = '/api';
 
@@ -190,6 +190,71 @@ function Disk({ disk, smartInstalled }: { disk: StorageDisk; smartInstalled: boo
   );
 }
 
+const USAGE_COLOR: Record<DiskUsageItem['category'], string> = {
+  docker: 'bg-sky-500',
+  models: 'bg-violet-500',
+  home: 'bg-emerald-500',
+  system: 'bg-zinc-400 dark:bg-zinc-500',
+};
+const USAGE_NAME: Record<DiskUsageItem['category'], string> = {
+  docker: 'Docker',
+  models: 'Models',
+  home: 'Home',
+  system: 'Other',
+};
+
+// What fills the root filesystem, from the host's hourly du (dgx-health.timer).
+function Usage({ usage }: { usage: DiskUsage }) {
+  const total = usage.fsTotalBytes;
+  const items = usage.items.filter((i) => i.bytes > 0);
+  if (!items.length) return null;
+  const scale = total || items.reduce((s, i) => s + i.bytes, 0);
+  return (
+    <div className="mt-5 pt-4 border-t border-line">
+      <p className="text-xs font-medium text-muted uppercase tracking-wide mb-1.5 flex items-center gap-2">
+        What uses the root filesystem
+        <span className={`normal-case tracking-normal font-normal ${usage.stale ? 'text-amber-600 dark:text-amber-400' : ''}`}>
+          · measured {age(usage.measuredAt)}
+          {usage.stale ? ' (old: is dgx-health.timer running?)' : ''}
+        </span>
+      </p>
+      <div className="h-3 rounded-full bg-hover overflow-hidden flex" role="img" aria-label="Root filesystem usage breakdown">
+        {items.map((i) => (
+          <div
+            key={`${i.category}-${i.label}`}
+            className={`${USAGE_COLOR[i.category]} h-full border-r border-surface last:border-r-0`}
+            style={{ width: `${(i.bytes / scale) * 100}%` }}
+            title={`${i.label}: ${fmtSize(i.bytes)}`}
+          />
+        ))}
+      </div>
+      <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-x-6">
+        {items.map((i) => (
+          <Field
+            key={`${i.category}-${i.label}`}
+            label={
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <span className={`inline-block w-2 h-2 rounded-sm shrink-0 ${USAGE_COLOR[i.category]}`} />
+                <span
+                  className={`truncate ${/^[~/]/.test(i.label) ? 'font-mono text-xs' : ''}`}
+                  title={i.path ?? undefined}
+                >
+                  {i.label}
+                </span>
+                <span className="text-[10px] uppercase tracking-wide">{USAGE_NAME[i.category]}</span>
+              </span>
+            }
+            value={`${fmtSize(i.bytes)}${total ? ` · ${Math.round((i.bytes / total) * 100)} %` : ''}`}
+          />
+        ))}
+        {total != null && usage.fsUsedBytes != null && (
+          <Field label="Free" value={`${fmtSize(total - usage.fsUsedBytes)} of ${fmtSize(total)}`} />
+        )}
+      </div>
+    </div>
+  );
+}
+
 // Read-only. Disks from /sys/block, free space via statfs on a bind mount of each filesystem.
 export default function StorageCard() {
   const [info, setInfo] = useState<StorageInfo | null>(null);
@@ -234,12 +299,16 @@ export default function StorageCard() {
         ))}
       </div>
 
+      {info.usage && <Usage usage={info.usage} />}
+
       <p className="mt-3 pt-3 border-t border-line text-xs text-muted leading-relaxed">
         Sizes in decimal units (1 TB = 10¹² bytes), as printed on the drive; <code className="font-mono">df -h</code> shows
         binary units (TiB). Free space is what a regular user can still write, like df&apos;s “Avail”. A partition
         whose filesystem is not mounted into the app (such as the EFI partition) shows its size only. SMART health
         comes from a host snapshot refreshed every 15 minutes; “unsafe shutdowns” counts every power loss without a
-        clean shutdown, freezes and forced resets included.
+        clean shutdown, freezes and forced resets included. The root filesystem breakdown is measured hourly by
+        the host with <code className="font-mono">du</code> (low priority); model folders are counted once, not again
+        in their home.
       </p>
     </div>
   );

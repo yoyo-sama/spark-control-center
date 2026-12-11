@@ -735,3 +735,45 @@ La PR #13 (firmware + historique) est mergée le 2026-12-11. Point 7, d'après l
 Fichiers : `backend/audit.js` (+ `audit.test.js`, 3 tests), `index.js`,
 `frontend/src/components/ActivityCard.tsx`, `Gb10.tsx`, `types.ts`. Vérifié en local : réglages, vidage
 accepté puis refusé (409), action conteneur en échec, tous journalisés et affichés.
+
+## 2026-12-11 — Espace disque et redémarrage propre (lot 1 MyDGX, point 8, fin du lot 1)
+
+La PR #14 (journal d'activité) est mergée le 2026-12-11. Dernier point du lot 1, d'après `gb10-safe-reboot.sh`
+et la vue disque de MyDGX. Décision de Lionel (2026-12-11) : un **bouton dans l'app, avec confirmation** ;
+il accepte que toute personne qui ouvre l'app (sans authentification) puisse redémarrer la machine.
+
+- **Espace disque** : `dgx-health.py` mesure une fois par heure (le résultat précédent est repris tant qu'il
+  a moins d'une heure) avec `du -sx -B1` : `/var/lib/docker`, les dossiers de modèles connus (dans chaque
+  home : `.cache/huggingface`, `.ollama`, `comfyui-spark/models`, `.cache/torch`, `.lmstudio/models` ; et
+  `/usr/share/ollama/.ollama`, `/var/lib/ollama`), chaque `/home/<user>` **moins** ses modèles (pas de double
+  compte), et « System and everything else » = utilisé (`statvfs`) − le reste. Sortie dans `health.json`
+  (`diskUsage`). `dgx-health.service` passe en `Nice=19` + `IOSchedulingClass=idle`. Le backend l'ajoute à
+  `GET /api/gb10/storage` (`usage`, validé, marqué ancien après 3 h) ; la carte Storage montre une barre et
+  une liste (taille, % du disque, espace libre).
+- **Redémarrage propre** : l'app dépose `/etc/gb10-tuning/reboot.request` (UUID seul ; l'API exige
+  `{"confirm": "reboot"}`), `gb10-reboot.path` lance `gb10-apply.py --reboot` : la demande est supprimée
+  d'abord, puis `nvidia-smi` est interrogé toutes les 5 s jusqu'à 3 mesures de suite ≤ 10 % et ≤ 60 °C
+  (au plus 5 min, au-delà redémarrage quand même), puis `sync` + `systemctl reboot` (argv fixe).
+  Avancement dans `reboot.result` (waiting / rebooting / cancelled / skipped / failed / done en dry-run) ;
+  `reboot.cancel` annule pendant l'attente. Garde-fous : id `[a-z0-9-]{1,64}`, rien si la machine a démarré
+  il y a moins de 5 min, une annulation laissée avant la demande est ignorée. Carte « Reboot » en bas de la
+  page GB10 (bouton rouge + confirmation, Annuler pendant l'attente, état GPU en direct). Demandes et
+  annulations sont dans le journal d'activité.
+
+Fichiers : `host/dgx-health/{dgx-health.py,dgx-health.service,test_dgx_health.py}`,
+`host/gb10-tuning/{apply.py,test_apply.py,gb10-reboot.path,gb10-reboot.service}` (neuves),
+`backend/{storage.js,storage.test.js,reboot.js,reboot.test.js,gb10.js,audit.js}`,
+`frontend/src/components/{StorageCard.tsx,RebootCard.tsx,Gb10.tsx}`, `types.ts`. Vérifié en local : tests
+(node 116, apply.py cas 14, dgx-health 6/6), API (400 sans confirmation, 202, 409, annulation), dry-run de
+`apply.py --reboot`, captures des deux cartes.
+
+## ⏳ TEST EN ATTENTE — espace disque et redémarrage sur le GB10 (posé le 2026-12-11, non joué)
+
+1. Réinstaller `dgx-health.py` + `dgx-health.service`, `apply.py`, installer `gb10-reboot.{path,service}`
+   (README), `git pull && docker compose up -d --build`.
+2. `sudo systemctl start dgx-health.service` (le premier `du` peut prendre quelques minutes) : la carte
+   Storage doit montrer la répartition ; vérifier que les dossiers de modèles réels y sont.
+3. Cliquer « Reboot the machine… » puis « Cancel » pendant l'attente avec un modèle chargé : la carte doit
+   passer en « cancelled », sans redémarrage.
+4. Recommencer GPU au repos : redémarrage en ~15 s, l'app revient seule. Vérifier si `nvidia-smi` donne une
+   utilisation et une température numériques sur le GB10 (sinon l'attente ne se fait que sur ce qui est lu).

@@ -2,8 +2,8 @@
 
 > Document de passation : tout ce qu'un autre assistant (ou un humain) doit savoir pour reprendre le projet
 > à froid. **À tenir à jour à chaque changement notable** (voir `CLAUDE.md`).
-> Dernière mise à jour : 2026-12-11, sur `main` = `d149415` (merge de la PR #13, firmware + historique) ;
-> branche `claude/project-thread-yeefdq` = journal d'activité (lot 1 MyDGX, point 7).
+> Dernière mise à jour : 2026-12-11, sur `main` = `945def5` (merge de la PR #14, journal d'activité) ;
+> branche `claude/project-thread-yeefdq` = espace disque + redémarrage propre (lot 1 MyDGX, point 8, dernier).
 
 ## 1. En une phrase
 
@@ -67,7 +67,8 @@ backend/
                 POST /api/gb10/memory/drop-caches : dépose drop-caches.request pour l'hôte
   thermal.js    GET /api/gb10/thermal : ventilateurs ACPI, zones thermiques, versions BIOS/EC (lecture seule)
   storage.js    GET /api/gb10/storage : disques (/sys/block), partitions (mountinfo de l'hôte), espace libre (statfs),
-                santé SMART NVMe (lit nvme-smart.json écrit par l'hôte)
+                santé SMART NVMe (lit nvme-smart.json écrit par l'hôte), répartition de l'espace (diskUsage de health.json)
+  reboot.js     GET/POST /api/gb10/reboot (+ /cancel) : redémarrage propre, dépose reboot.request / reboot.cancel
   apps.js       /api/apps : registre ComfyUI / opencode / Claude Code + pipeline d'édition
   skills.js     /api/skills : skills partagés opencode / Claude Code
   insights.js   /api/insights : moteur de constats ; rules.js = catalogue des règles
@@ -83,9 +84,10 @@ frontend/src/
   components/Apps.tsx, *Panel.tsx      onglets par app, SkillsPanel, Insights
 host/
   gb10-tuning/  apply.py (+ test_apply.py), gb10-tuning.path/.service, gb10-thermal-monitor.service,
-                gb10-drop-caches.path/.service (apply.py --drop-caches, à la demande)
+                gb10-drop-caches.path/.service (apply.py --drop-caches, à la demande),
+                gb10-reboot.path/.service (apply.py --reboot : attend GPU calme puis systemctl reboot)
   dgx-updates/  dgx-updates.sh + .service + .timer (horaire)
-  dgx-health/   dgx-health.py (+ test_dgx_health.py) + .service + .timer (15 min) → health.json
+  dgx-health/   dgx-health.py (+ test_dgx_health.py) + .service + .timer (15 min, du horaire) → health.json
   nvme-smart/   nvme-smart.py (+ test_nvme_smart.py) + .service + .timer (15 min) → nvme-smart.json
 ```
 
@@ -96,7 +98,9 @@ host/
    applique (argv construits en code, `shell=False`) → écrit `result.json` (liste `{key, status, detail}`),
    relu par l'app. Seuls les réglages explicitement posés sont persistés. Le vidage du cache de pages
    n'est pas un état : `drop-caches.request` (UUID seul) → `gb10-drop-caches.path` → `apply.py
-   --drop-caches` → `drop-caches.result` ; 30 s minimum entre deux vidages réels. Clés : plafond GPU
+   --drop-caches` → `drop-caches.result` ; 30 s minimum entre deux vidages réels. Même schéma pour le
+   redémarrage : `reboot.request` → `gb10-reboot.path` → `apply.py --reboot` (attend ≤ 10 % / ≤ 60 °C sur
+   3 mesures, 5 min max, annulable par `reboot.cancel`) → `reboot.result` → `systemctl reboot`. Clés : plafond GPU
    (`gpuClockLimitMhz`), plafond CPU X925 (`cpuBigCoreMaxMhz`, plancher 2808), persistance, swap,
    `vm.swappiness`, monitoring thermique. `GB10_STATE_DIR` / `GB10_DRY_RUN=1` pour tester sans `/etc`.
 2. **Mises à jour système (hôte → app, sens unique)** : `dgx-updates.timer` écrit
@@ -123,6 +127,8 @@ host/
     Lionel non confirmée** ; la PR du point 5 modifie `dgx-health.py` (à réinstaller, unités inchangées).
   - `gb10-drop-caches.{path,service}` + `apply.py` avec `--drop-caches` : PR #10 mergée, **installation par
     Lionel non confirmée** (README, « Réglages GB10 »).
+  - `gb10-reboot.{path,service}` + `apply.py` avec `--reboot`, et `dgx-health.service` modifié (`Nice=19`,
+    I/O idle, `du` horaire) : PR du point 8, **à installer par Lionel après merge**.
   - Après un changement de `apply.py`, d'une unité ou de `dgx-updates.sh` : réinstaller puis
     `sudo systemctl daemon-reload`. Un `git pull` seul ne suffit pas pour ces fichiers.
 
@@ -171,7 +177,9 @@ Lionel du 2026-12-11 : **lot 1 « machine et santé » seulement**. Ordre : (1) 
 mémoire unifiée + vidage du cache de pages via `apply.py`, (3) préréglages GPU 2200 / 1800, (4) centre de
 santé (DGX OS, CUDA, pilote, DKMS, nvidia-container-toolkit, erreurs Xid), (5) mises à jour firmware
 (fwupd, ConnectX-7), (6) historique de télémétrie 1 h–7 j (rend l'app avec état : SQLite, Node 22+),
-(7) journal d'audit, (8) répartition de l'espace disque et redémarrage après refroidissement GPU. Écartés :
+(7) journal d'audit, (8) répartition de l'espace disque et redémarrage après refroidissement GPU (Lionel,
+2026-12-11 : bouton dans l'app avec confirmation, il accepte que toute personne qui ouvre l'app puisse
+redémarrer). Écartés :
 profils multi-modèles, gateway OpenAI, téléchargement de modèles, chat, labo IA, app macOS, installeur SSH.
 
 **Historique de télémétrie** (Lionel, 2026-12-11) : fichiers JSONL par jour dans un volume Docker nommé,
@@ -184,7 +192,8 @@ conteneur non privilégié ; défaut plafond GPU 2100 MHz, CPU 3000 MHz suggér�
 
 | PR | Branche | État |
 |---|---|---|
-| #14 Journal d'activité | `claude/project-thread-yeefdq` | Ouverte. Lot 1 MyDGX, point 7. Middleware d'audit + carte « Activity log » en bas de la page GB10. Rebuild seul, aucun fichier hôte. |
+| #15 Espace disque + redémarrage | `claude/project-thread-yeefdq` | Ouverte. Lot 1 MyDGX, point 8 (dernier). Répartition du disque racine dans la carte Storage (`du` horaire dans `dgx-health.py`) + carte « Reboot » (`apply.py --reboot`, unités `gb10-reboot.*`). Après merge : réinstaller `dgx-health.py`/`.service` et `apply.py`, installer les unités, jouer le test « ⏳ espace disque et redémarrage ». |
+| #14 Journal d'activité | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`945def5`). Lot 1 MyDGX, point 7. Middleware d'audit + carte « Activity log » en bas de la page GB10. Rebuild seul, aucun fichier hôte. |
 | #13 Firmware + historique | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`d149415`). Lot 1 MyDGX, points 5 et 6 (historique de télémétrie JSONL, volume `scc-data`, ajouté à la même PR). Carte « Firmware » (fwupd + mises à jour en attente, ConnectX via sysfs, versions installées repliables) + `GET /api/firmware` + règle `firmware-update-pending`. `dgx-health.py` étendu : le réinstaller après merge. |
 | #12 Centre de santé | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`d83b67e`). Lot 1 MyDGX, point 4. Carte « Platform health » + `GET /api/health` + timer hôte `dgx-health` + règle Insights `platform-health`. Après merge : installer le timer, jouer le test « ⏳ centre de santé » du changelog. |
 | #11 Préréglages GPU | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`17bd97c`). Lot 1 MyDGX, point 3. Boutons « Balanced · 2200 » / « Efficient · 1800 » qui remplissent le champ du plafond GPU (Apply reste nécessaire). Frontend seul : un rebuild suffit. |
@@ -217,8 +226,8 @@ checkout de `~/Téléchargements`) ; l'essentiel est repris dans le document de 
 - Test manuel du plafond GPU sur le GB10 (voir plus haut). Le fil NVIDIA situe l'optimum Wh/token vers
   1800 MHz.
 - Module Agents : planification pas encore commencée.
-- Fin du lot 1 MyDGX (point 8, voir § 6) : répartition de l'espace disque et redémarrage après
-  refroidissement GPU.
+- Lot 1 MyDGX terminé avec la PR #15. Lot 2 (couche IA : moteurs, gateway, profils, téléchargements,
+  benchmarks) écarté par Lionel le 2026-12-11, à rediscuter seulement s'il le demande.
 
 ## 9. Tester
 

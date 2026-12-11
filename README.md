@@ -18,6 +18,8 @@ The sidebar has four sections:
   - **Thermal & fans** (read-only): RPM of both ACPI fans, the ACPI thermal zones (SoC, GPU, CPU clusters, uncore) and the BIOS / Embedded Controller versions — exposed since BIOS 5.0; the fans stay driven by the EC
   - **Storage** (read-only): model, technology (NVMe SSD / SSD / HDD) and interface (PCIe generation and lanes), capacity, temperature of each disk, plus mount point, filesystem and free space per partition, and NVMe **SMART health** (wear, spare, media errors, power-on hours, unsafe shutdowns, data read/written) through a host timer
   - **Unified memory**: one bar splitting the shared CPU/GPU memory into each CUDA process (with its container), other use, reclaimable page cache and free memory, the largest processes, and a **Drop page cache** button applied by the host
+  - **Disk space**: what fills the root filesystem (Docker, Hugging Face / Ollama / ComfyUI / LM Studio model folders, home directories without models, rest of the system), measured hourly by the host with `du` at low priority
+  - **Safe reboot**: a **Reboot** button with confirmation; the host waits for the GPU to be idle and cool (at most 5 minutes, cancellable while waiting), then reboots
   - **Settings**: GPU clock cap (with **Balanced 2200** / **Efficient 1800 MHz** presets), CPU clock cap (X925 cores), persistence mode, swap, `vm.swappiness`, thermal monitor
   - **A switch never lies**: every desired setting is compared against what the machine actually reports, with an explicit per-setting state (`ok`, `pending`, `failed`, `skipped`, `diverged`, `unverified`, `unset`) — some GB10 firmwares silently ignore `nvidia-smi -lgc`, and a UI that just echoed the request back would be lying
   - **Only what you set**: settings the user never touched are not persisted
@@ -162,19 +164,23 @@ sudo install -m 644 host/gb10-tuning/gb10-tuning.path \
                     host/gb10-tuning/gb10-tuning.service \
                     host/gb10-tuning/gb10-thermal-monitor.service \
                     host/gb10-tuning/gb10-drop-caches.path \
-                    host/gb10-tuning/gb10-drop-caches.service /etc/systemd/system/
+                    host/gb10-tuning/gb10-drop-caches.service \
+                    host/gb10-tuning/gb10-reboot.path \
+                    host/gb10-tuning/gb10-reboot.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now gb10-tuning.path gb10-tuning.service gb10-drop-caches.path
+sudo systemctl enable --now gb10-tuning.path gb10-tuning.service gb10-drop-caches.path gb10-reboot.path
 ```
 
 **Drop page cache.** Not a desired state (nothing to replay at boot), so it has its own path: the app drops `/etc/gb10-tuning/drop-caches.request` (a random id, nothing else), `gb10-drop-caches.path` runs `gb10-apply.py --drop-caches`, which deletes the request, runs `sync` then writes `3` to `/proc/sys/vm/drop_caches` and records the memory freed in `drop-caches.result`. At most one drop every 30 seconds. Useful on the GB10 because CUDA does not always reclaim the page cache, so a large model can fail to load while `MemAvailable` looks fine.
+
+**Safe reboot.** Same pattern: the app drops `/etc/gb10-tuning/reboot.request` (a random id), `gb10-reboot.path` runs `gb10-apply.py --reboot`, which deletes the request, then polls `nvidia-smi` every 5 seconds and waits for 3 samples in a row at or below 10 % GPU utilization and 60 °C (at most 5 minutes: past that it reboots anyway), before `sync` and `systemctl reboot`. Progress is written to `reboot.result`; `reboot.cancel`, dropped by the **Cancel** button, stops the wait. Safeguard: nothing happens if the machine booted less than 5 minutes ago. The API requires `{"confirm": "reboot"}` in the body. **Since the app has no authentication, anyone who can open it can reboot the machine** (accepted choice). Idea taken from [MyDGX](https://github.com/yadox666/MyDGX)'s `gb10-safe-reboot.sh` (MIT license), reimplemented.
 
 `gb10-thermal-monitor.service` points at `thermal-monitor.sh` through an absolute path: systemd does not expand `$HOME`, so adjust that `ExecStart=` line to this machine before installing the unit.
 
 ### Uninstall
 
 ```bash
-sudo systemctl disable --now gb10-tuning.path gb10-tuning.service gb10-drop-caches.path
+sudo systemctl disable --now gb10-tuning.path gb10-tuning.service gb10-drop-caches.path gb10-reboot.path
 sudo nvidia-smi -rgc
 for f in /sys/devices/system/cpu/cpu*/cpufreq; do cat $f/cpuinfo_max_freq | sudo tee $f/scaling_max_freq >/dev/null; done
 ```
@@ -249,6 +255,8 @@ Without the timer installed, `/api/updates` still returns 200 with `pipelineInst
 ## Platform health
 
 Driver, CUDA, kernel and Docker runtimes are read by the app itself. The rest needs root or host paths, so it follows the same **one-way, host → app** flow: `dgx-health.timer` runs `dgx-health.py` at boot and every 15 minutes, which reads `journalctl -k` (NVIDIA Xid errors of the last 7 days), `dkms status`, `/var/run/reboot-required`, `systemctl list-units --state=failed`, `dpkg --audit`, `nvidia-ctk --version`, `/usr/local/cuda/version.json`, `fwupdmgr get-devices` / `get-updates` (cached metadata only, never refreshed) and `dpkg-query` for the key packages, then writes `/var/lib/spark-control-center/health.json`. Every command only reads.
+
+Once an hour, the same script also measures with `du -sx` what takes the root filesystem: `/var/lib/docker`, the known model folders (`~/.cache/huggingface`, `~/.ollama`, `~/comfyui-spark/models`, `~/.cache/torch`, `~/.lmstudio/models`, `/usr/share/ollama/.ollama`, `/var/lib/ollama`) and each `/home/<user>` without its models; the rest of the used space is "system and everything else". The service runs with `Nice=19` and `IOSchedulingClass=idle` so it does not slow down a running inference.
 
 - **Critical**: `nvidia-smi` fails (e.g. driver/library version mismatch), or a hardware/firmware Xid (48, 63, 64, 74, 79, 92, 94, 95, 119, 120). **Warning**: loaded nvidia module older than the driver packages (reboot), missing `nvidia` Docker runtime, application Xid (13, 31, 43…), DKMS module not installed, reboot required, failed services, half-installed packages.
 - Without the timer, those lines show as unknown; the rest still works.
@@ -355,7 +363,10 @@ sudo rm /usr/local/sbin/nvme-smart.py /etc/systemd/system/nvme-smart.service /et
 | GET | `/api/gb10/thermal` | Fans (RPM, ACPI level), thermal zones, BIOS / EC versions (read-only) |
 | GET | `/api/gb10/memory` | Unified memory: CUDA processes, other use, reclaimable cache, free, largest processes, last page cache drop |
 | POST | `/api/gb10/memory/drop-caches` | Ask the host to drop the page cache (202, 409 if one is pending) |
-| GET | `/api/gb10/storage` | Disks (model, technology, interface, capacity, temperature) and partitions (mount point, filesystem, free space), NVMe SMART health, read-only |
+| GET | `/api/gb10/reboot` | Safe reboot status (request pending, waiting for the GPU, last result) |
+| POST | `/api/gb10/reboot` | Request a safe reboot; body `{"confirm": "reboot"}` required (202, 400 without it, 409 if already in progress) |
+| POST | `/api/gb10/reboot/cancel` | Cancel a pending reboot (409 if there is none) |
+| GET | `/api/gb10/storage` | Disks (model, technology, interface, capacity, temperature) and partitions (mount point, filesystem, free space), NVMe SMART health, root filesystem space breakdown, read-only |
 | GET | `/api/apps` | App registry summary |
 | GET | `/api/apps/:id` | App detail (detection, facts) |
 | POST | `/api/apps/:id/preview` | Preview an app config edit (diff + warnings) |

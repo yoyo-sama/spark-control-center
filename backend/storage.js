@@ -13,6 +13,10 @@
 //                                 NVMe SMART / health log, written by the host's nvme-smart.timer
 //                                 (host/nvme-smart/): the log page needs root, so the container
 //                                 only reads the snapshot. Missing file = no health block.
+// - /var/lib/spark-control-center/health.json (diskUsage)
+//                                 what takes the space on the root filesystem (Docker, model
+//                                 caches, homes), measured hourly with du by the host's
+//                                 dgx-health.timer (host/dgx-health/). Missing = no breakdown.
 const fs = require('fs');
 const path = require('path');
 
@@ -256,12 +260,41 @@ function diskHealth(name, snapshot, now) {
   };
 }
 
+const HEALTH_FILE = () => process.env.DGX_HEALTH_JSON || '/var/lib/spark-control-center/health.json';
+// du runs hourly: past three hours the breakdown is flagged as old.
+const USAGE_STALE_MS = 3 * 60 * 60 * 1000;
+const USAGE_CATEGORIES = new Set(['docker', 'models', 'home', 'system']);
+
+// The diskUsage block of the host snapshot, validated; null when absent or malformed.
+function readDiskUsage(file, now) {
+  let u;
+  try {
+    u = JSON.parse(fs.readFileSync(file, 'utf8')).diskUsage;
+  } catch {
+    return null;
+  }
+  if (!u || typeof u !== 'object' || !Array.isArray(u.items)) return null;
+  const items = u.items
+    .filter((i) => i && USAGE_CATEGORIES.has(i.category) && typeof i.label === 'string' && int(i.bytes) !== null)
+    .map((i) => ({ category: i.category, label: i.label, path: typeof i.path === 'string' ? i.path : null, bytes: i.bytes }))
+    .sort((a, b) => (a.category === 'system') - (b.category === 'system') || b.bytes - a.bytes);
+  const measured = Date.parse(u.measuredAt);
+  return {
+    fsTotalBytes: int(u.fsTotalBytes),
+    fsUsedBytes: int(u.fsUsedBytes),
+    items,
+    measuredAt: Number.isFinite(measured) ? new Date(measured).toISOString() : null,
+    stale: !Number.isFinite(measured) || now - measured > USAGE_STALE_MS,
+  };
+}
+
 function readStorage({
   sysRoot = process.env.HOST_SYS || '/host/sys',
   hostMountinfo = '/proc/1/mountinfo',
   selfMountinfo = '/proc/self/mountinfo',
   statfs = fs.statfsSync,
   smartFile = SMART_FILE(),
+  healthFile = HEALTH_FILE(),
   now = Date.now(),
 } = {}) {
   const snapshot = readSmartFile(smartFile);
@@ -290,6 +323,8 @@ function readStorage({
       installed: snapshot !== null,
       tools: snapshot && Array.isArray(snapshot.tools) ? snapshot.tools.filter((t) => typeof t === 'string') : [],
     },
+    // Root filesystem breakdown (largest first, "everything else" last); null until measured.
+    usage: readDiskUsage(healthFile, now),
   };
 }
 

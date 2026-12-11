@@ -58,6 +58,7 @@ function fixture() {
     hostMountinfo: path.join(root, 'host-mountinfo'),
     selfMountinfo: path.join(root, 'self-mountinfo'),
     smartFile: path.join(root, 'nvme-smart.json'), // absent unless a test writes it
+    healthFile: path.join(root, 'health.json'), // idem
     root,
     statfs: (p) => {
       if (p !== '/etc/gb10-tuning') throw new Error('ENOENT');
@@ -99,8 +100,10 @@ test('maps partitions to host mount points and reads free space through a bind m
 
 test('missing sources degrade to an empty list, never throw', () => {
   assert.deepStrictEqual(
-    readStorage({ sysRoot: '/nonexistent', hostMountinfo: '/nonexistent', selfMountinfo: '/nonexistent' }),
-    { disks: [], smart: { installed: false, tools: [] } },
+    readStorage({
+      sysRoot: '/nonexistent', hostMountinfo: '/nonexistent', selfMountinfo: '/nonexistent', healthFile: '/nonexistent',
+    }),
+    { disks: [], smart: { installed: false, tools: [] }, usage: null },
   );
 });
 
@@ -182,4 +185,29 @@ test('assessHealth: critical warning and low spare are critical, wear and media 
   assert.deepStrictEqual(assessHealth({ ...base, mediaErrors: 2 }), { status: 'warning', reasons: ['2 media errors'] });
   assert.strictEqual(assessHealth({ ...base, percentUsed: 80 }).status, 'warning');
   assert.strictEqual(assessHealth({ ...base, percentUsed: 79 }).status, 'ok');
+});
+
+test('disk usage breakdown: validated, largest first, "everything else" last, stale after 3 h', () => {
+  const f = fixture();
+  assert.strictEqual(readStorage(f).usage, null);
+  fs.writeFileSync(f.healthFile, JSON.stringify({
+    diskUsage: {
+      measuredAt: '2026-12-11T21:00:00Z', measuredEpoch: 0, fsTotalBytes: 1000, fsUsedBytes: 900,
+      items: [
+        { category: 'docker', label: 'Docker', path: '/var/lib/docker', bytes: 100 },
+        { category: 'system', label: 'System and everything else', path: '/', bytes: 400 },
+        { category: 'models', label: '~spark/.ollama', path: '/home/spark/.ollama', bytes: 300 },
+        { category: 'bogus', label: 'x', bytes: 1 },
+        { category: 'home', label: '/home/spark (without models)', bytes: -5 },
+      ],
+    },
+  }));
+  const u = readStorage({ ...f, now: NOW }).usage;
+  assert.deepStrictEqual(u.items.map((i) => [i.category, i.bytes]), [['models', 300], ['docker', 100], ['system', 400]]);
+  assert.strictEqual(u.items[2].path, '/');
+  assert.strictEqual(u.fsUsedBytes, 900);
+  assert.strictEqual(u.stale, false);
+  assert.strictEqual(readStorage({ ...f, now: NOW + 3 * 3600e3 }).usage.stale, true);
+  fs.writeFileSync(f.healthFile, '{"diskUsage": null}');
+  assert.strictEqual(readStorage(f).usage, null);
 });
