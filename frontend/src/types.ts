@@ -535,3 +535,18 @@ export interface HealthInfo {
   checks: HealthCheck[];
   snapshot: { installed: boolean; generatedAt: string | null; stale: boolean };
 }
+
+export interface FirmwareInfo {
+  connectx: { model: string; hcaType: string | null; boardId: string | null; firmware: string; devices: string[]; interfaces: string[] }[];
+  fwupd: {
+    name: string | null;
+    vendor: string | null;
+    version: string | null;
+    plugin: string | null;
+    update: { version: string | null; summary: string | null; urgency: string | null } | null;
+  }[] | null;
+  pendingFirmware: number;
+  packages: { name: string; version: string }[] | null;
+  snapshotInstalled: boolean;
+  generatedAt: string | null;
+}

@@ -127,3 +127,14 @@ test('platform-health: silent without failing checks, high when one is critical'
   assert.strictEqual(platformRule.severity({ platformHealth: [f.platformHealth[1]] }), 'medium');
   assert.match(platformRule.why(f), /^Driver: nvidia-smi failed\. Driver\/library version mismatch\. Reboot required: yes\./);
 });
+
+const fwRule = rules.find((r) => r.id === 'firmware-update-pending');
+
+test('firmware-update-pending: low by default, high for an urgent release', () => {
+  assert.strictEqual(fwRule.detect({ firmwareUpdates: [] }), false);
+  const d = { name: 'System Firmware', version: '5.36.0', update: { version: '5.40.0', urgency: 'medium' } };
+  assert.strictEqual(fwRule.detect({ firmwareUpdates: [d] }), true);
+  assert.strictEqual(fwRule.severity({ firmwareUpdates: [d] }), 'low');
+  assert.strictEqual(fwRule.severity({ firmwareUpdates: [{ ...d, update: { ...d.update, urgency: 'high' } }] }), 'high');
+  assert.match(fwRule.why({ firmwareUpdates: [d] }), /^System Firmware: 5\.36\.0 → 5\.40\.0 \(medium\)\./);
+});

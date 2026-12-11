@@ -655,3 +655,28 @@ faux `nvidia-smi` et un instantané factice.
 2. Vérifier que `journalctl -k --since -7d | grep Xid` et la ligne « Xid errors » concordent, et que
    `dkms status` correspond à la ligne DKMS (ou « dkms not installed » si les modules sont précompilés).
 3. Vérifier que « Container GPU runtime » voit bien `nvidia` (`docker info | grep -i runtimes`).
+
+## 2026-12-11 — Carte « Firmware » et versions installées (lot 1 MyDGX, point 5)
+
+La PR #12 (centre de santé) est mergée le 2026-12-11. Point 5, inspiré de l'onglet « Updates » de MyDGX
+(firmware, ConnectX-7, versions installées), en lecture seule, sous la carte des mises à jour apt.
+
+- **ConnectX** : lu directement par le conteneur dans `/host/sys/class/infiniband/<mlx5_N>/{fw_ver,
+  hca_type,board_id}` et `device/net/`. Les ports d'une même carte (même PSID et firmware) sont regroupés ;
+  `MT4129` → ConnectX-7. Pas de recherche de mise à jour : NVIDIA livre ce firmware avec DGX OS.
+- **fwupd** et **paquets** : ajoutés à `dgx-health.py`. `fwupdmgr get-devices --json` (appareils marqués
+  `updatable`) et `get-updates --json --no-unreported-check --no-metadata-check` (métadonnées déjà en cache
+  via `fwupd-refresh.timer`, aucun accès réseau, sortie non-JSON tolérée quand rien n'est en attente) ;
+  `dpkg-query -W` filtré par une liste blanche de paquets clés (noyau nvidia, pilote, CUDA, Docker,
+  containerd, toolkit, paquets DGX, fwupd, mlnx/doca), 60 au plus.
+- Règle Insights `firmware-update-pending` (basse, haute si l'urgence fwupd est high/critical).
+
+Fichiers : `backend/firmware.js` (+ `firmware.test.js`, 3 tests), `index.js`, `rules.js`, `insights.js`,
+`host/dgx-health/dgx-health.py` (+ 2 tests), `frontend/src/components/FirmwareCard.tsx`, `Gb10.tsx`,
+`types.ts`. Rendu vérifié dans Chromium avec un faux sysfs et un instantané factice.
+
+## ⏳ TEST EN ATTENTE — firmware sur le GB10 (posé le 2026-12-11, non joué)
+
+1. Réinstaller `dgx-health.py`, `sudo systemctl start dgx-health.service`.
+2. Comparer la carte à `fwupdmgr get-devices` / `fwupdmgr get-updates` et à
+   `cat /sys/class/infiniband/*/fw_ver` (le GB10 doit montrer une ConnectX-7).

@@ -12,6 +12,7 @@ The sidebar has four sections:
 
 - **GB10** — the home view, labelled dynamically with the detected machine name. GPU and thermal tuning:
   - **Platform health** (read-only): OS and DGX build, kernel, NVIDIA driver (and whether the loaded module matches it), CUDA, Docker's nvidia runtime, Xid errors of the last 7 days, DKMS modules, reboot required, failed services, half-installed packages; also raised in Insights
+  - **Firmware** (read-only): firmware versions known to fwupd with pending updates, ConnectX adapters (model, firmware, PSID, ports) read from sysfs, and the installed versions of the key platform packages (kernel, NVIDIA driver, CUDA, Docker, toolkit, DGX packages)
   - **Thermal & fans** (read-only): RPM of both ACPI fans, the ACPI thermal zones (SoC, GPU, CPU clusters, uncore) and the BIOS / Embedded Controller versions — exposed since BIOS 5.0; the fans stay driven by the EC
   - **Storage** (read-only): model, technology (NVMe SSD / SSD / HDD) and interface (PCIe generation and lanes), capacity, temperature of each disk, plus mount point, filesystem and free space per partition, and NVMe **SMART health** (wear, spare, media errors, power-on hours, unsafe shutdowns, data read/written) through a host timer
   - **Unified memory**: one bar splitting the shared CPU/GPU memory into each CUDA process (with its container), other use, reclaimable page cache and free memory, the largest processes, and a **Drop page cache** button applied by the host
@@ -245,7 +246,7 @@ Without the timer installed, `/api/updates` still returns 200 with `pipelineInst
 
 ## Platform health
 
-Driver, CUDA, kernel and Docker runtimes are read by the app itself. The rest needs root or host paths, so it follows the same **one-way, host → app** flow: `dgx-health.timer` runs `dgx-health.py` at boot and every 15 minutes, which reads `journalctl -k` (NVIDIA Xid errors of the last 7 days), `dkms status`, `/var/run/reboot-required`, `systemctl list-units --state=failed`, `dpkg --audit`, `nvidia-ctk --version` and `/usr/local/cuda/version.json`, then writes `/var/lib/spark-control-center/health.json`. Every command only reads.
+Driver, CUDA, kernel and Docker runtimes are read by the app itself. The rest needs root or host paths, so it follows the same **one-way, host → app** flow: `dgx-health.timer` runs `dgx-health.py` at boot and every 15 minutes, which reads `journalctl -k` (NVIDIA Xid errors of the last 7 days), `dkms status`, `/var/run/reboot-required`, `systemctl list-units --state=failed`, `dpkg --audit`, `nvidia-ctk --version`, `/usr/local/cuda/version.json`, `fwupdmgr get-devices` / `get-updates` (cached metadata only, never refreshed) and `dpkg-query` for the key packages, then writes `/var/lib/spark-control-center/health.json`. Every command only reads.
 
 - **Critical**: `nvidia-smi` fails (e.g. driver/library version mismatch), or a hardware/firmware Xid (48, 63, 64, 74, 79, 92, 94, 95, 119, 120). **Warning**: loaded nvidia module older than the driver packages (reboot), missing `nvidia` Docker runtime, application Xid (13, 31, 43…), DKMS module not installed, reboot required, failed services, half-installed packages.
 - Without the timer, those lines show as unknown; the rest still works.
@@ -302,6 +303,7 @@ sudo rm /usr/local/sbin/nvme-smart.py /etc/systemd/system/nvme-smart.service /et
 ```
 ├── backend/
 │   ├── index.js        # REST API, WebSocket exec, GitHub deploy, static serving
+│   ├── firmware.js     # Firmware (fwupd, ConnectX) and installed versions
 │   ├── health.js       # Platform health checks
 │   ├── memory.js       # Unified memory view + page cache drop request
 │   ├── gb10.js         # GB10 desired/actual state
@@ -360,6 +362,7 @@ sudo rm /usr/local/sbin/nvme-smart.py /etc/systemd/system/nvme-smart.service /et
 | POST | `/api/skills/apply` | Apply a previewed skill change |
 | GET | `/api/insights` | Insight engine findings |
 | GET | `/api/health` | Platform health checks (driver, CUDA, Xid, DKMS, reboot, services, packages) |
+| GET | `/api/firmware` | Firmware (fwupd devices and pending updates, ConnectX adapters) and installed versions of key packages |
 | GET | `/api/machine` | Machine identity |
 | GET | `/api/updates` | System updates (apt) |
 | WS | `/api/exec/:id` | Interactive terminal |

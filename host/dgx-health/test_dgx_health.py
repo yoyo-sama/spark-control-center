@@ -22,6 +22,28 @@ DKMS = """nvidia/580.95.05, 6.17.0-1008-nvidia, aarch64: installed
 nvidia-fs/2.26, 6.17.0-1010-nvidia, aarch64: built
 """
 FAILED = "fwupd-refresh.service loaded failed failed Refresh fwupd metadata\n"
+DPKG_QUERY = "ii \tlinux-image-6.17.0-1008-nvidia\t6.17.0-1008.8\nii \tnvidia-driver-580-open\t580.95.05-0ubuntu1\nrc \tnvidia-driver-570-open\t570.1\nii \tbash\t5.2\nii \tdocker-ce\t5:28.5.1-1\n"
+FWUPD_DEVICES = {"Devices": [
+    {"Name": "System Firmware", "Vendor": "Dell Inc.", "Version": "5.36.0", "Plugin": "uefi_capsule",
+     "DeviceId": "aaa", "Flags": ["internal", "updatable"]},
+    {"Name": "Micron 2500", "Vendor": "Micron", "Version": "25000102", "Plugin": "nvme",
+     "DeviceId": "bbb", "Flags": ["internal", "updatable"]},
+    {"Name": "TPM", "Version": "1.0", "DeviceId": "ccc", "Flags": ["internal"]},
+]}
+FWUPD_UPDATES = {"Devices": [{"DeviceId": "aaa", "Releases": [
+    {"Version": "5.40.0", "Summary": "Firmware for the Dell Pro Max GB10", "Urgency": "high"}]}]}
+
+
+def fake_dispatch(bindir, name, cases):
+    """A fake tool whose output depends on its first argument."""
+    p = os.path.join(bindir, name)
+    body = "#!/bin/sh\ncase \"$1\" in\n"
+    for arg, out in cases.items():
+        body += "  %s) /bin/cat <<'X'\n%s\nX\n  ;;\n" % (arg, out)
+    body += "esac\n"
+    with open(p, 'w') as f:
+        f.write(body)
+    os.chmod(p, os.stat(p).st_mode | stat.S_IEXEC)
 
 
 def fake(bindir, name, stdout):
@@ -32,12 +54,14 @@ def fake(bindir, name, stdout):
 
 
 class DgxHealthTest(unittest.TestCase):
-    def run_script(self, tools, files=()):
+    def run_script(self, tools, files=(), dispatch=None):
         root = tempfile.mkdtemp()
         bindir = os.path.join(root, 'bin')
         os.makedirs(bindir)
         for name, out in tools.items():
             fake(bindir, name, out)
+        for name, cases in (dispatch or {}).items():
+            fake_dispatch(bindir, name, cases)
         fakeroot = os.path.join(root, 'root')
         for rel, content in files:
             os.makedirs(os.path.dirname(os.path.join(fakeroot, rel)), exist_ok=True)
@@ -71,6 +95,24 @@ class DgxHealthTest(unittest.TestCase):
         self.assertEqual(d['containerToolkit'], '1.17.8')
         self.assertEqual(d['cudaToolkit'], '13.0.2')
 
+    def test_firmware_and_packages(self):
+        d = self.run_script(
+            {'dpkg-query': DPKG_QUERY},
+            dispatch={'fwupdmgr': {'get-devices': json.dumps(FWUPD_DEVICES), 'get-updates': json.dumps(FWUPD_UPDATES)}})
+        self.assertEqual([p['name'] for p in d['packages']],
+                         ['docker-ce', 'linux-image-6.17.0-1008-nvidia', 'nvidia-driver-580-open'])
+        self.assertEqual(len(d['firmware']), 2)  # the TPM is not updatable
+        bios = d['firmware'][0]
+        self.assertEqual(bios['version'], '5.36.0')
+        self.assertEqual(bios['update'], {'version': '5.40.0', 'summary': 'Firmware for the Dell Pro Max GB10', 'urgency': 'high'})
+        self.assertIsNone(d['firmware'][1]['update'])
+
+    def test_fwupd_without_updates(self):
+        # get-updates prints a sentence and exits 2 when nothing is pending
+        d = self.run_script({}, dispatch={'fwupdmgr': {'get-devices': json.dumps(FWUPD_DEVICES),
+                                                        'get-updates': 'No updatable devices'}})
+        self.assertEqual([f['update'] for f in d['firmware']], [None, None])
+
     def test_nothing_available(self):
         d = self.run_script({})
         self.assertIsNone(d['xid'])
@@ -79,6 +121,8 @@ class DgxHealthTest(unittest.TestCase):
         self.assertEqual(d['reboot'], {'required': False, 'packages': []})
         self.assertIsNone(d['containerToolkit'])
         self.assertIsNone(d['cudaToolkit'])
+        self.assertIsNone(d['firmware'])
+        self.assertIsNone(d['packages'])
 
     def test_rejects_arguments(self):
         p = subprocess.run([sys.executable, '-I', SCRIPT, 'x'], capture_output=True)

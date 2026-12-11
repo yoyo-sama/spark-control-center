@@ -4,6 +4,7 @@ import StatCard from './StatCard';
 import ConfirmModal from './ConfirmModal';
 import MachineCard from './MachineCard';
 import UpdatesCard from './UpdatesCard';
+import FirmwareCard from './FirmwareCard';
 import ThermalCard from './ThermalCard';
 import StorageCard from './StorageCard';
 import MemoryCard from './MemoryCard';
@@ -251,6 +252,8 @@ export default function Gb10({
           <MachineCard machine={machine ?? null} />
 
           <UpdatesCard />
+
+          <FirmwareCard />
 
           <Insights onOpenApp={onOpenApp} />
 

@@ -145,4 +145,16 @@ module.exports = [
     action: null,
     detect: (f) => Array.isArray(f.platformHealth) && f.platformHealth.length > 0,
   },
+  {
+    id: 'firmware-update-pending',
+    // fwupd devices with a newer release in the metadata cached on the host (dgx-health snapshot).
+    severity: (f) => (f.firmwareUpdates.some((d) => /^(high|critical)$/i.test(d.update.urgency || '')) ? 'high' : 'low'),
+    target: 'host',
+    title: 'Firmware update available',
+    why: (f) =>
+      f.firmwareUpdates.map((d) => `${d.name}: ${d.version} → ${d.update.version}${d.update.urgency ? ` (${d.update.urgency})` : ''}.`).join(' ') +
+      ' Install with sudo fwupdmgr update on the host, or from the DGX Dashboard; a reboot is usually needed.',
+    action: null,
+    detect: (f) => Array.isArray(f.firmwareUpdates) && f.firmwareUpdates.length > 0,
+  },
 ];

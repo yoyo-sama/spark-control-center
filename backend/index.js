@@ -19,6 +19,7 @@ const { router: skillsRouter } = require('./skills');
 const { router: portsRouter, portBindings } = require('./ports');
 const { router: machineRouter } = require('./machine');
 const { router: healthRouter } = require('./health');
+const { router: firmwareRouter } = require('./firmware');
 const { router: updatesRouter } = require('./updates');
 
 const app = express();
@@ -477,6 +478,7 @@ app.use('/api/skills', skillsRouter);
 app.use('/api/ports', portsRouter);
 app.use('/api/machine', machineRouter);
 app.use('/api/health', healthRouter);
+app.use('/api/firmware', firmwareRouter);
 app.use('/api/updates', updatesRouter);
 
 // JSON 404 for unknown API routes
