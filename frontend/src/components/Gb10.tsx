@@ -54,6 +54,13 @@ function Badge({ status }: { status: Gb10Status }) {
   );
 }
 
+// Fixed GPU cap presets (idea from MyDGX's gb10-clock-cap.sh): they only fill the input,
+// Apply still goes through the usual desired/actual pipeline.
+const GPU_PRESETS = [
+  { label: 'Balanced', mhz: 2200, hint: 'Keeps nearly all decode speed (−1 % measured with vLLM) and cuts power and peaks.' },
+  { label: 'Efficient', mhz: 1800, hint: 'Best energy per token reported on the GB10: decode is memory-bound, so speed drops little.' },
+];
+
 // The input is pre-filled with a suggested value even when nothing is stored: say so,
 // otherwise the number reads like a cap already in place.
 function UnsetHint({ status }: { status: Gb10Status }) {
@@ -325,6 +332,22 @@ export default function Gb10({
                   Remove cap
                 </button>
               </div>
+              <div className="flex items-center gap-1.5 -mt-1 mb-3 flex-wrap">
+                <span className="text-xs text-muted">Presets:</span>
+                {GPU_PRESETS.map((p) => (
+                  <button
+                    key={p.mhz}
+                    onClick={() => setClockInput(String(p.mhz))}
+                    disabled={disabledAll}
+                    title={`${p.hint} Fills the field; click Apply to set it.`}
+                    className={`px-2 h-6 rounded-md border text-xs transition-colors disabled:opacity-50 ${
+                      Number(clockInput) === p.mhz ? 'border-fg/40 bg-hover font-medium' : 'border-line text-muted hover:bg-hover'
+                    }`}
+                  >
+                    {p.label} · {p.mhz}
+                  </button>
+                ))}
+              </div>
               <UnsetHint status={state.status.gpuClockLimitMhz} />
               <p className="text-xs font-medium text-muted uppercase tracking-wide mb-1.5">Actual</p>
               <div className="grid grid-cols-3 gap-2 mb-3">
@@ -345,6 +368,10 @@ export default function Gb10({
                 <p>
                   • 2200 MHz, vLLM LLM serving (8-min average, GPU often idle in decode): 63 → 40 W, peak 90 →
                   78°C, −1% decode, −3.9% prefill.
+                </p>
+                <p>
+                  • 1800 MHz: reported on the NVIDIA forum as the best energy per token for LLM decode, which is
+                  bound by memory bandwidth rather than GPU clock.
                 </p>
               </div>
             </SettingCard>
