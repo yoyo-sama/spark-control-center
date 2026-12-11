@@ -543,3 +543,35 @@ si l'API échoue. Tailles en unités décimales (comme l'étiquette du disque), 
 **Vérifié sur le GB10 (promaxgb10)** : Micron 2500 2048 Go (`2500 Micron 2048GB`, firmware `25000102`),
 NVMe SSD en PCIe Gen4 x4 (lien au maximum), 2,05 TB, ~42 °C ; `/` ext4 2,01 TB dont 1,27 TB libres
 (identique à `df`), `/boot/efi` vfat 537 MB.
+
+## 2026-12-11 — Santé SMART des NVMe dans la carte « Storage » (lot 1 MyDGX, point 1)
+
+Origine : Lionel veut porter dans l'app les fonctionnalités de [MyDGX](https://github.com/yadox666/MyDGX)
+(licence MIT). Tri présenté le 2026-12-11 ; Lionel a retenu le **lot 1 « machine et santé »** (pas la
+couche d'inférence : profils, gateway, téléchargement de modèles). Premier point : la santé SMART du disque.
+
+**Choix.** La page SMART exige root (ioctl d'administration sur `/dev/nvme0`) ; le conteneur reste non
+privilégié. Même flux à sens unique que les mises à jour : `nvme-smart.timer` (boot + toutes les 15 min)
+lance `nvme-smart.py`, qui lit `nvme smart-log -o json`, ou `smartctl --json=c -a` à défaut, normalise les
+noms de champs (nvme-cli 1.x/2.x et smartctl diffèrent : `avail_spare` / `available_spare`,
+`percent_used` / `percentage_used`, température en kelvins chez nvme-cli) et écrit
+`/var/lib/spark-control-center/nvme-smart.json` de façon atomique (0644). Python plutôt que bash (MyDGX
+concatène les sorties brutes) pour valider chaque sortie comme JSON. Le script n'accepte aucun argument et
+l'app ne le déclenche jamais.
+
+**Évaluation** (`backend/storage.js`, `assessHealth`) : critique si le disque lève un bit d'alerte critique
+ou si la réserve passe sous son seuil ; avertissement si erreurs média, ≥ 80 % de l'endurance nominale
+consommée, ou minutes au-delà de la température critique. Instantané de plus d'une heure = « stale ». Une
+règle `nvme-health` dans `rules.js` remonte les disques non « ok » dans les Insights. Les « arrêts
+brutaux » sont affichés tels quels : utile pour suivre les freezes du GB10.
+
+Fichiers : `host/nvme-smart/{nvme-smart.py,test_nvme_smart.py,nvme-smart.service,nvme-smart.timer}`
+(neufs, 4 tests avec faux `nvme`/`smartctl`), `backend/storage.js` (+ 5 tests), `rules.js`,
+`insights.js`, `StorageCard.tsx` (bloc « Health (SMART) »), `types.ts`. Rendu vérifié dans Chromium avec
+un faux `/sys` et un instantané factice.
+
+## ⏳ TEST EN ATTENTE — santé SMART sur le GB10 (posé le 2026-12-11, non joué)
+
+1. Installer le timer (commandes sous « Santé du stockage » du README) ; vérifier `command -v nvme`.
+2. `sudo systemctl start nvme-smart.service && cat /var/lib/spark-control-center/nvme-smart.json`.
+3. Comparer la carte « Storage » à `sudo nvme smart-log /dev/nvme0` (heures, cycles, arrêts brutaux, % utilisé).

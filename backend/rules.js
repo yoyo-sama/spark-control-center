@@ -121,4 +121,16 @@ module.exports = [
     action: null,
     detect: (f) => !!f.portConflicts && f.portConflicts.length > 0,
   },
+  {
+    id: 'nvme-health',
+    // Fed by the host's nvme-smart.timer snapshot (storage.js assesses each drive).
+    severity: (f) => (f.nvmeHealth.some((d) => d.status === 'critical') ? 'high' : 'medium'),
+    target: 'host',
+    title: 'NVMe drive health needs attention',
+    why: (f) =>
+      f.nvmeHealth.map((d) => `/dev/${d.name}${d.model ? ` (${d.model})` : ''}: ${d.reasons.join(', ')}.`).join(' ') +
+      ' Back up what matters and check the drive with `sudo nvme smart-log` on the host. Details in the GB10 tab, Storage card.',
+    action: null,
+    detect: (f) => Array.isArray(f.nvmeHealth) && f.nvmeHealth.length > 0,
+  },
 ];

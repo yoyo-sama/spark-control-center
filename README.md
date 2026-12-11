@@ -12,7 +12,7 @@ The sidebar has four sections:
 
 - **GB10** — the home view, labelled dynamically with the detected machine name. GPU and thermal tuning:
   - **Thermal & fans** (read-only): RPM of both ACPI fans, the ACPI thermal zones (SoC, GPU, CPU clusters, uncore) and the BIOS / Embedded Controller versions — exposed since BIOS 5.0; the fans stay driven by the EC
-  - **Storage** (read-only): model, technology (NVMe SSD / SSD / HDD) and interface (PCIe generation and lanes), capacity, temperature of each disk, plus mount point, filesystem and free space per partition
+  - **Storage** (read-only): model, technology (NVMe SSD / SSD / HDD) and interface (PCIe generation and lanes), capacity, temperature of each disk, plus mount point, filesystem and free space per partition, and NVMe **SMART health** (wear, spare, media errors, power-on hours, unsafe shutdowns, data read/written) through a host timer
   - **Settings**: GPU clock cap, CPU clock cap (X925 cores), persistence mode, swap, `vm.swappiness`, thermal monitor
   - **A switch never lies**: every desired setting is compared against what the machine actually reports, with an explicit per-setting state (`ok`, `pending`, `failed`, `skipped`, `diverged`, `unverified`, `unset`) — some GB10 firmwares silently ignore `nvidia-smi -lgc`, and a UI that just echoed the request back would be lying
   - **Only what you set**: settings the user never touched are not persisted
@@ -237,6 +237,34 @@ sudo rm /usr/local/sbin/dgx-updates.sh /etc/systemd/system/dgx-updates.service /
 
 Without the timer installed, `/api/updates` still returns 200 with `pipelineInstalled: false` and a `note` explaining the package list is absent — the summary counts (which don't depend on the timer) are unaffected.
 
+## Storage health
+
+An NVMe drive's SMART log needs root (admin ioctl on `/dev/nvmeN`). Same principle as system updates, **one-way, host → app**: `nvme-smart.timer` runs `nvme-smart.py` at boot and every 15 minutes; it reads `nvme smart-log -o json` (or `smartctl -a` as a fallback) and writes `/var/lib/spark-control-center/nvme-smart.json`, already mounted read-only into the container. The app triggers nothing.
+
+- **Critical**: the drive's critical warning bits are set, or spare is below the vendor threshold. **Warning**: media errors, 80 % of rated endurance used, or time spent above the critical temperature. An insight is raised as well.
+- A snapshot older than one hour is flagged stale (timer stopped).
+- "Unsafe shutdowns" counts every power loss without a clean shutdown, freezes and forced resets included.
+- Needs `nvme-cli` (`sudo apt install nvme-cli` if missing) or `smartmontools`.
+
+Idea taken from [MyDGX](https://github.com/yadox666/MyDGX) (MIT license), reimplemented.
+
+### Install
+
+```bash
+sudo install -m 755 host/nvme-smart/nvme-smart.py /usr/local/sbin/nvme-smart.py
+sudo install -m 644 host/nvme-smart/nvme-smart.service \
+                    host/nvme-smart/nvme-smart.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now nvme-smart.timer
+```
+
+### Uninstall
+
+```bash
+sudo systemctl disable --now nvme-smart.timer
+sudo rm /usr/local/sbin/nvme-smart.py /etc/systemd/system/nvme-smart.service /etc/systemd/system/nvme-smart.timer
+```
+
 ## Structure
 
 ```
@@ -262,7 +290,8 @@ Without the timer installed, `/api/updates` still returns 200 with `pipelineInst
 │   └── vite.config.ts  # /api proxy for local development
 ├── host/
 │   ├── gb10-tuning/    # apply.py + its test, systemd .path/.service units
-│   └── dgx-updates/    # Snapshot script, systemd service and timer
+│   ├── dgx-updates/    # Snapshot script, systemd service and timer
+│   └── nvme-smart/     # NVMe SMART snapshot (+ its test), systemd service and timer
 ├── Dockerfile          # Single multi-stage image (frontend build + backend)
 └── docker-compose.yml
 ```
@@ -283,7 +312,7 @@ Without the timer installed, `/api/updates` still returns 200 with `pipelineInst
 | PUT | `/api/gb10/state` | Update the desired GB10 state |
 | POST | `/api/gb10/reapply` | Re-trigger the host-side apply |
 | GET | `/api/gb10/thermal` | Fans (RPM, ACPI level), thermal zones, BIOS / EC versions (read-only) |
-| GET | `/api/gb10/storage` | Disks (model, technology, interface, capacity, temperature) and partitions (mount point, filesystem, free space), read-only |
+| GET | `/api/gb10/storage` | Disks (model, technology, interface, capacity, temperature) and partitions (mount point, filesystem, free space), NVMe SMART health, read-only |
 | GET | `/api/apps` | App registry summary |
 | GET | `/api/apps/:id` | App detail (detection, facts) |
 | POST | `/api/apps/:id/preview` | Preview an app config edit (diff + warnings) |

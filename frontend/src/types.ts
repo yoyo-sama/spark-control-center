@@ -458,8 +458,33 @@ export interface StorageDisk {
   sizeBytes: number;
   freeBytes: number | null;
   partitions: StoragePartition[];
+  // NVMe SMART snapshot from the host's nvme-smart.timer; null without it.
+  health: DiskHealth | null;
+}
+
+export interface DiskHealth {
+  status: 'ok' | 'warning' | 'critical';
+  reasons: string[];
+  criticalWarning: number | null;
+  availableSparePct: number | null;
+  spareThresholdPct: number | null;
+  percentUsed: number | null;
+  powerCycles: number | null;
+  powerOnHours: number | null;
+  unsafeShutdowns: number | null;
+  mediaErrors: number | null;
+  errorLogEntries: number | null;
+  warningTempMinutes: number | null;
+  criticalTempMinutes: number | null;
+  temperatureC: number | null;
+  bytesRead: number | null;
+  bytesWritten: number | null;
+  source: string | null;
+  generatedAt: string | null;
+  stale: boolean;
 }
 
 export interface StorageInfo {
   disks: StorageDisk[];
+  smart: { installed: boolean; tools: string[] };
 }

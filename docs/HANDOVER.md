@@ -2,7 +2,8 @@
 
 > Document de passation : tout ce qu'un autre assistant (ou un humain) doit savoir pour reprendre le projet
 > à froid. **À tenir à jour à chaque changement notable** (voir `CLAUDE.md`).
-> Dernière mise à jour : 2026-11-23, sur `main` = merge de la PR #8 (carte stockage), après `99f3dd9` (PR #7).
+> Dernière mise à jour : 2026-12-11, sur `main` = `eba6bbe` (merge de la PR #8) ; branche
+> `claude/project-thread-yeefdq` = santé SMART des NVMe (lot 1 MyDGX).
 
 ## 1. En une phrase
 
@@ -56,7 +57,8 @@ backend/
   gb10.js       /api/gb10 : état désiré/réel, défaut plafond GPU 2100 MHz, statuts de divergence
   cpufreq.js    lecture des gros cœurs X925 (scaling_max_freq / cur_freq via /host/sys)
   thermal.js    GET /api/gb10/thermal : ventilateurs ACPI, zones thermiques, versions BIOS/EC (lecture seule)
-  storage.js    GET /api/gb10/storage : disques (/sys/block), partitions (mountinfo de l'hôte), espace libre (statfs)
+  storage.js    GET /api/gb10/storage : disques (/sys/block), partitions (mountinfo de l'hôte), espace libre (statfs),
+                santé SMART NVMe (lit nvme-smart.json écrit par l'hôte)
   apps.js       /api/apps : registre ComfyUI / opencode / Claude Code + pipeline d'édition
   skills.js     /api/skills : skills partagés opencode / Claude Code
   insights.js   /api/insights : moteur de constats ; rules.js = catalogue des règles
@@ -73,6 +75,7 @@ frontend/src/
 host/
   gb10-tuning/  apply.py (+ test_apply.py), gb10-tuning.path/.service, gb10-thermal-monitor.service
   dgx-updates/  dgx-updates.sh + .service + .timer (horaire)
+  nvme-smart/   nvme-smart.py (+ test_nvme_smart.py) + .service + .timer (15 min) → nvme-smart.json
 ```
 
 ### Les deux flux hôte ↔ app
@@ -85,7 +88,8 @@ host/
    `vm.swappiness`, monitoring thermique. `GB10_STATE_DIR` / `GB10_DRY_RUN=1` pour tester sans `/etc`.
 2. **Mises à jour système (hôte → app, sens unique)** : `dgx-updates.timer` écrit
    `/var/lib/spark-control-center/updates.json` ; l'app lit aussi
-   `/var/lib/update-notifier/updates-available`. L'app n'installe rien. On n'utilise **pas** l'API du DGX
+   `/var/lib/update-notifier/updates-available`. L'app n'installe rien. Même flux pour la santé SMART :
+   `nvme-smart.timer` écrit `/var/lib/spark-control-center/nvme-smart.json` (nvme-cli, sinon smartctl). On n'utilise **pas** l'API du DGX
    Dashboard (auth propre, `127.0.0.1` seulement).
 
 ## 4. Déploiement sur le GB10
@@ -99,6 +103,8 @@ host/
     `/etc/systemd/system/gb10-tuning.{path,service}` ; la version de la PR #4 est installée depuis le
     2026-11-13 (sauvegardes `.bak-20261113`).
   - `/usr/local/sbin/dgx-updates.sh` + `dgx-updates.{service,timer}`.
+  - `/usr/local/sbin/nvme-smart.py` + `nvme-smart.{service,timer}` : **pas encore installés** (branche
+    `claude/project-thread-yeefdq`, commandes dans « Santé du stockage » du README).
   - Après un changement de `apply.py`, d'une unité ou de `dgx-updates.sh` : réinstaller puis
     `sudo systemctl daemon-reload`. Un `git pull` seul ne suffit pas pour ces fichiers.
 
@@ -142,13 +148,22 @@ host/
   état/logs, start/stop passent par la CLI `nemoclaw` (sortie JSON), l'UI OpenClaw envoie
   `X-Frame-Options: DENY`, configs dans des volumes Docker.
 
+**Portage de MyDGX** (`yadox666/MyDGX`, licence MIT, backend Python → réimplémenté en Node) — choix de
+Lionel du 2026-12-11 : **lot 1 « machine et santé » seulement**. Ordre : (1) santé SMART NVMe, (2) carte
+mémoire unifiée + vidage du cache de pages via `apply.py`, (3) préréglages GPU 2200 / 1800, (4) centre de
+santé (DGX OS, CUDA, pilote, DKMS, nvidia-container-toolkit, erreurs Xid), (5) mises à jour firmware
+(fwupd, ConnectX-7), (6) historique de télémétrie 1 h–7 j (rend l'app avec état : SQLite, Node 22+),
+(7) journal d'audit, (8) répartition de l'espace disque et redémarrage après refroidissement GPU. Écartés :
+profils multi-modèles, gateway OpenAI, téléchargement de modèles, chat, labo IA, app macOS, installeur SSH.
+
 **Autres** : pas d'authentification en v1 (bind localhost, pas de CORS, WebSocket filtré sur `Origin`) ;
 conteneur non privilégié ; défaut plafond GPU 2100 MHz, CPU 3000 MHz suggéré.
 
-## 7. État actuel (2026-11-23)
+## 7. État actuel (2026-12-11)
 
 | PR | Branche | État |
 |---|---|---|
+| #9 Santé SMART NVMe | `claude/project-thread-yeefdq` | Ouverte. Lot 1 MyDGX, point 1. Timer hôte `nvme-smart` + bloc « Health (SMART) » dans la carte Storage + règle `nvme-health`. Après merge : installer le timer avec `sudo` et jouer le test « ⏳ santé SMART » du changelog. |
 | #4 Plafond CPU X925 | `claude/project-thread-87ri6q` | **Mergée** 2026-11-13, déployée sur le GB10 le 2026-11-14. **Jamais appliquée** : Lionel doit cliquer `Apply` à 3000 dans la carte « CPU clock cap » puis suivre le protocole « ⏳ TEST EN ATTENTE — plafond CPU » du changelog. |
 | #8 Carte « Storage » | `claude/project-thread-minxlp` | **Mergée** 2026-11-23, déployée sur le GB10 (rendu vérifié). Lecture seule : modèle, techno, interface, capacité, espace libre par partition. |
 | #7 Carte « Thermal & fans » | `claude/project-thread-glt4i6` | **Mergée** 2026-11-23. Lecture seule ; pilotage des ventilateurs écarté (l'EC ignore `cur_state`). |
@@ -159,8 +174,8 @@ conteneur non privilégié ; défaut plafond GPU 2100 MHz, CPU 3000 MHz suggér�
 | #1 Cadrage module Agents | `cadrage/module-agents` | Ouverte, document seul, antérieure à #4. |
 | — | `claude/magical-goldberg-naini4` | Pas de PR : #2 + exploration OpenClaw/Hermes dans Apps (panneaux, édition des fichiers markdown). Antérieure à #4. |
 
-Tests réels en attente sur le GB10 : plafond GPU (protocole du 2026-09-12 dans le changelog, jamais joué)
-et plafond CPU (protocole du 2026-11-13).
+Tests réels en attente sur le GB10 : plafond GPU (protocole du 2026-09-12 dans le changelog, jamais joué),
+plafond CPU (protocole du 2026-11-13) et santé SMART (protocole du 2026-12-11).
 
 Les sorties brutes de l'exploration NemoClaw (`docs/exploration-agents/`) n'ont jamais été commitées et
 n'apparaissaient plus dans `~/spark-control-center` au 2026-11-23 (sans doute restées dans l'ancien
@@ -176,12 +191,14 @@ checkout de `~/Téléchargements`) ; l'essentiel est repris dans le document de 
 - Test manuel du plafond GPU sur le GB10 (voir plus haut). Le fil NVIDIA situe l'optimum Wh/token vers
   1800 MHz.
 - Module Agents : planification pas encore commencée.
+- Suite du lot 1 MyDGX (points 2 à 8, voir § 6).
 
 ## 9. Tester
 
 ```bash
 cd backend && node --test               # suite backend, aucune installation hors npm
 python3 host/gb10-tuning/test_apply.py  # script root côté hôte
+python3 host/nvme-smart/test_nvme_smart.py  # snapshot SMART côté hôte
 cd frontend && npm run build && npm run lint
 ```
 

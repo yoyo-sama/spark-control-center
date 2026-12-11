@@ -1,0 +1,6 @@
+[Unit]
+Description=Snapshot NVMe SMART health for Spark Control Center
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/nvme-smart.py

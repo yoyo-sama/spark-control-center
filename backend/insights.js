@@ -6,6 +6,7 @@ const Docker = require('dockerode');
 const { APPS } = require('./apps');
 const RULES = require('./rules');
 const { readSummary } = require('./updates');
+const { readStorage } = require('./storage');
 
 const router = express.Router();
 const docker = new Docker({ socketPath: '/var/run/docker.sock' });
@@ -87,12 +88,24 @@ async function portConflictsFacts() {
   }
 }
 
+// Drives whose SMART snapshot is not "ok" (none when the nvme-smart timer is not installed).
+function nvmeHealthFacts() {
+  try {
+    return readStorage()
+      .disks.filter((d) => d.health && d.health.status !== 'ok')
+      .map((d) => ({ name: d.name, model: d.model, status: d.health.status, reasons: d.health.reasons }));
+  } catch {
+    return [];
+  }
+}
+
 async function collectFacts() {
   const facts = {
     gpuClockCapSet: gpuClockCapSet(),
     vmSwappiness: vmSwappiness(),
     updates: updatesFacts(),
     portConflicts: await portConflictsFacts(),
+    nvmeHealth: nvmeHealthFacts(),
   };
   for (const app of APPS) facts[app.id] = await app.facts();
   return facts;
