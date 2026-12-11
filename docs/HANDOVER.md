@@ -182,7 +182,7 @@ conteneur non privilégié ; défaut plafond GPU 2100 MHz, CPU 3000 MHz suggér�
 
 | PR | Branche | État |
 |---|---|---|
-| #13 Firmware | `claude/project-thread-yeefdq` | Ouverte. Lot 1 MyDGX, point 5. Carte « Firmware » (fwupd + mises à jour en attente, ConnectX via sysfs, versions installées repliables) + `GET /api/firmware` + règle `firmware-update-pending`. `dgx-health.py` étendu : le réinstaller après merge. |
+| #13 Firmware + historique | `claude/project-thread-yeefdq` | Ouverte. Lot 1 MyDGX, points 5 et 6 (historique de télémétrie JSONL, volume `scc-data`, ajouté à la même PR). Carte « Firmware » (fwupd + mises à jour en attente, ConnectX via sysfs, versions installées repliables) + `GET /api/firmware` + règle `firmware-update-pending`. `dgx-health.py` étendu : le réinstaller après merge. |
 | #12 Centre de santé | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`d83b67e`). Lot 1 MyDGX, point 4. Carte « Platform health » + `GET /api/health` + timer hôte `dgx-health` + règle Insights `platform-health`. Après merge : installer le timer, jouer le test « ⏳ centre de santé » du changelog. |
 | #11 Préréglages GPU | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`17bd97c`). Lot 1 MyDGX, point 3. Boutons « Balanced · 2200 » / « Efficient · 1800 » qui remplissent le champ du plafond GPU (Apply reste nécessaire). Frontend seul : un rebuild suffit. |
 | #10 Mémoire unifiée | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`927874a`). Lot 1 MyDGX, point 2. Carte « Unified memory » + bouton « Drop page cache » (`apply.py --drop-caches`, nouvelles unités `gb10-drop-caches.*`). Après merge : réinstaller `apply.py`, installer les unités, jouer le test « ⏳ mémoire unifiée » du changelog. |
