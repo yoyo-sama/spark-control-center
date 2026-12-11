@@ -713,3 +713,25 @@ dans Chromium sur 3 jours de données factices.
    points ; `docker exec spark-control-center-app-1 ls /data/history`.
 2. Rebuild de nouveau : l'historique doit survivre.
 3. Vérifier que le débit réseau et la zone la plus chaude ont des valeurs plausibles sur le GB10.
+
+## 2026-12-11 — Journal d'activité (lot 1 MyDGX, point 7)
+
+La PR #13 (firmware + historique) est mergée le 2026-12-11. Point 7, d'après la piste d'audit de MyDGX.
+
+- **Capture** (`backend/audit.js`) : un middleware monté juste après `express.json()` journalise chaque
+  `POST/PUT/PATCH/DELETE` sous `/api`, sauf les `/preview`, une fois la réponse envoyée (`finish`) : action
+  lisible (table de routes connues, sinon « MÉTHODE chemin »), cible, statut, durée, client
+  (`X-Forwarded-For` derrière Tailscale Serve, sinon l'adresse du socket), message d'erreur si échec.
+  Les ids de conteneur sont résolus en nom **avant** le handler, pour qu'une suppression garde le nom.
+- **Ce qui est gardé** : liste blanche seulement. Valeurs scalaires du `PUT /api/gb10/state`, dépôt
+  déployé sans identifiants (`https://user:token@` retiré), branche et nom, chemin de sauvegarde `.bak`,
+  id de la demande de vidage. Jamais le corps tel quel : ni jeton de preview, ni variables d'environnement
+  d'un déploiement, ni contenu de fichier (vérifié par un test).
+- **Stockage** : `/data/audit/audit.jsonl` dans le volume `scc-data` ; au-delà de 1 Mo il devient
+  `audit.1.jsonl` (une génération gardée). `GET /api/audit?limit=` lit les deux, du plus récent au plus ancien.
+- **UI** : carte « Activity log » en bas de la page GB10 (8 lignes, « Show all »), point vert / rouge,
+  détail ou erreur, requête complète au survol de l'heure.
+
+Fichiers : `backend/audit.js` (+ `audit.test.js`, 3 tests), `index.js`,
+`frontend/src/components/ActivityCard.tsx`, `Gb10.tsx`, `types.ts`. Vérifié en local : réglages, vidage
+accepté puis refusé (409), action conteneur en échec, tous journalisés et affichés.

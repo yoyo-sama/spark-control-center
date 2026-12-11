@@ -10,6 +10,7 @@ import StorageCard from './StorageCard';
 import MemoryCard from './MemoryCard';
 import HealthCard from './HealthCard';
 import HistoryCard from './HistoryCard';
+import ActivityCard from './ActivityCard';
 import type { Gb10Desired, Gb10SettingKey, Gb10State, Gb10Status, MachineInfo } from '../types';
 import Insights from './Insights';
 
@@ -545,6 +546,7 @@ export default function Gb10({
             </SettingCard>
           </div>
 
+          <ActivityCard />
         </>
       )}
 
