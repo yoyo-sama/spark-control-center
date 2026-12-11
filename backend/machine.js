@@ -249,4 +249,4 @@ router.get('/', (req, res) => {
   }
 });
 
-module.exports = { router, getMachineInfo };
+module.exports = { router, getMachineInfo, getOsInfo, readDgxRelease };

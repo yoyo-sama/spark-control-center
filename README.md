@@ -11,6 +11,7 @@ Spark Control Center is a web control portal for a DGX Spark workstation (GB10 c
 The sidebar has four sections:
 
 - **GB10** — the home view, labelled dynamically with the detected machine name. GPU and thermal tuning:
+  - **Platform health** (read-only): OS and DGX build, kernel, NVIDIA driver (and whether the loaded module matches it), CUDA, Docker's nvidia runtime, Xid errors of the last 7 days, DKMS modules, reboot required, failed services, half-installed packages; also raised in Insights
   - **Thermal & fans** (read-only): RPM of both ACPI fans, the ACPI thermal zones (SoC, GPU, CPU clusters, uncore) and the BIOS / Embedded Controller versions — exposed since BIOS 5.0; the fans stay driven by the EC
   - **Storage** (read-only): model, technology (NVMe SSD / SSD / HDD) and interface (PCIe generation and lanes), capacity, temperature of each disk, plus mount point, filesystem and free space per partition, and NVMe **SMART health** (wear, spare, media errors, power-on hours, unsafe shutdowns, data read/written) through a host timer
   - **Unified memory**: one bar splitting the shared CPU/GPU memory into each CUDA process (with its container), other use, reclaimable page cache and free memory, the largest processes, and a **Drop page cache** button applied by the host
@@ -242,6 +243,32 @@ sudo rm /usr/local/sbin/dgx-updates.sh /etc/systemd/system/dgx-updates.service /
 
 Without the timer installed, `/api/updates` still returns 200 with `pipelineInstalled: false` and a `note` explaining the package list is absent — the summary counts (which don't depend on the timer) are unaffected.
 
+## Platform health
+
+Driver, CUDA, kernel and Docker runtimes are read by the app itself. The rest needs root or host paths, so it follows the same **one-way, host → app** flow: `dgx-health.timer` runs `dgx-health.py` at boot and every 15 minutes, which reads `journalctl -k` (NVIDIA Xid errors of the last 7 days), `dkms status`, `/var/run/reboot-required`, `systemctl list-units --state=failed`, `dpkg --audit`, `nvidia-ctk --version` and `/usr/local/cuda/version.json`, then writes `/var/lib/spark-control-center/health.json`. Every command only reads.
+
+- **Critical**: `nvidia-smi` fails (e.g. driver/library version mismatch), or a hardware/firmware Xid (48, 63, 64, 74, 79, 92, 94, 95, 119, 120). **Warning**: loaded nvidia module older than the driver packages (reboot), missing `nvidia` Docker runtime, application Xid (13, 31, 43…), DKMS module not installed, reboot required, failed services, half-installed packages.
+- Without the timer, those lines show as unknown; the rest still works.
+
+Idea taken from [MyDGX](https://github.com/yadox666/MyDGX) (MIT license), reimplemented.
+
+### Install
+
+```bash
+sudo install -m 755 host/dgx-health/dgx-health.py /usr/local/sbin/dgx-health.py
+sudo install -m 644 host/dgx-health/dgx-health.service \
+                    host/dgx-health/dgx-health.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now dgx-health.timer
+```
+
+### Uninstall
+
+```bash
+sudo systemctl disable --now dgx-health.timer
+sudo rm /usr/local/sbin/dgx-health.py /etc/systemd/system/dgx-health.service /etc/systemd/system/dgx-health.timer
+```
+
 ## Storage health
 
 An NVMe drive's SMART log needs root (admin ioctl on `/dev/nvmeN`). Same principle as system updates, **one-way, host → app**: `nvme-smart.timer` runs `nvme-smart.py` at boot and every 15 minutes; it reads `nvme smart-log -o json` (or `smartctl -a` as a fallback) and writes `/var/lib/spark-control-center/nvme-smart.json`, already mounted read-only into the container. The app triggers nothing.
@@ -275,6 +302,7 @@ sudo rm /usr/local/sbin/nvme-smart.py /etc/systemd/system/nvme-smart.service /et
 ```
 ├── backend/
 │   ├── index.js        # REST API, WebSocket exec, GitHub deploy, static serving
+│   ├── health.js       # Platform health checks
 │   ├── memory.js       # Unified memory view + page cache drop request
 │   ├── gb10.js         # GB10 desired/actual state
 │   ├── apps.js         # App registry + the edit pipeline
@@ -296,6 +324,7 @@ sudo rm /usr/local/sbin/nvme-smart.py /etc/systemd/system/nvme-smart.service /et
 │   └── vite.config.ts  # /api proxy for local development
 ├── host/
 │   ├── gb10-tuning/    # apply.py + its test, systemd .path/.service units
+│   ├── dgx-health/     # Platform health snapshot (+ its test), systemd service and timer
 │   ├── dgx-updates/    # Snapshot script, systemd service and timer
 │   └── nvme-smart/     # NVMe SMART snapshot (+ its test), systemd service and timer
 ├── Dockerfile          # Single multi-stage image (frontend build + backend)
@@ -330,6 +359,7 @@ sudo rm /usr/local/sbin/nvme-smart.py /etc/systemd/system/nvme-smart.service /et
 | POST | `/api/skills/preview` | Preview a skill toggle/import |
 | POST | `/api/skills/apply` | Apply a previewed skill change |
 | GET | `/api/insights` | Insight engine findings |
+| GET | `/api/health` | Platform health checks (driver, CUDA, Xid, DKMS, reboot, services, packages) |
 | GET | `/api/machine` | Machine identity |
 | GET | `/api/updates` | System updates (apt) |
 | WS | `/api/exec/:id` | Interactive terminal |

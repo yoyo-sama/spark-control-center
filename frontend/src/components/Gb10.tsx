@@ -7,6 +7,7 @@ import UpdatesCard from './UpdatesCard';
 import ThermalCard from './ThermalCard';
 import StorageCard from './StorageCard';
 import MemoryCard from './MemoryCard';
+import HealthCard from './HealthCard';
 import type { Gb10Desired, Gb10SettingKey, Gb10State, Gb10Status, MachineInfo } from '../types';
 import Insights from './Insights';
 
@@ -295,6 +296,8 @@ export default function Gb10({
               icon={<HardDrive size={15} strokeWidth={2} />}
             />
           </div>
+
+          <HealthCard />
 
           <ThermalCard />
 
