@@ -181,4 +181,95 @@ open(req, "w").write(json.dumps({"id": "ro"}))
 r = apply.drop_caches(sd, meminfo_path=mi, drop_path=os.path.join(sd, "absent", "x"), now=8000.0)
 assert r["status"] == "failed"
 
+# 14. redemarrage propre : attente GPU calme, annulation, garde-fous.
+sd = tempfile.mkdtemp()
+req = os.path.join(sd, "reboot.request")
+cancel = os.path.join(sd, "reboot.cancel")
+marker = os.path.join(sd, "rebooted")
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+    def sleep(self, s):
+        self.t += s
+
+
+def run_reboot(samples, dry_run=False, uptime=3600.0, on_sample=None):
+    c = Clock()
+    it = iter(samples)
+
+    def sample():
+        if on_sample:
+            on_sample()
+        return next(it, samples[-1] if samples else None)
+    return apply.safe_reboot(sd, dry_run=dry_run, sample=sample, sleep=c.sleep, clock=c,
+                             uptime=lambda: uptime, reboot_argv=["/bin/touch", marker])
+
+
+assert apply.safe_reboot(sd) is None  # aucune demande : rien
+hot = {"util": 95.0, "tempC": 78.0, "powerW": 90.0}
+cool = {"util": 0.0, "tempC": 45.0, "powerW": 11.0}
+# chaud puis 3 echantillons calmes -> redemarre apres ~4 x 5 s
+open(req, "w").write(json.dumps({"id": "r-1"}))
+r = run_reboot([hot, cool, cool, cool])
+assert r["status"] == "rebooting" and os.path.exists(marker) and not os.path.exists(req), r
+assert r["waitedS"] == 15 and r["gpu"] == cool, r
+assert json.load(open(os.path.join(sd, "reboot.result")))["status"] == "rebooting"
+os.unlink(marker)
+# un echantillon chaud au milieu remet le compteur a zero
+open(req, "w").write(json.dumps({"id": "r-2"}))
+r = run_reboot([cool, cool, hot, cool, cool, cool])
+assert r["waitedS"] == 25 and os.path.exists(marker), r
+os.unlink(marker)
+# toujours chaud -> redemarre quand meme au bout de REBOOT_MAX_WAIT_S
+open(req, "w").write(json.dumps({"id": "r-3"}))
+r = run_reboot([hot])
+assert r["status"] == "rebooting" and r["waitedS"] >= apply.REBOOT_MAX_WAIT_S and "quand meme" in r["detail"], r
+os.unlink(marker)
+# annulation pendant l'attente -> cancelled, pas de redemarrage
+open(req, "w").write(json.dumps({"id": "r-4"}))
+n = {"i": 0}
+
+
+def cancel_after_two():
+    n["i"] += 1
+    if n["i"] == 2:
+        open(cancel, "w").write("x")
+
+
+r = run_reboot([hot], on_sample=cancel_after_two)
+assert r["status"] == "cancelled" and not os.path.exists(marker) and not os.path.exists(cancel), r
+# une annulation laissee AVANT la demande est ignoree
+open(cancel, "w").write("x")
+open(req, "w").write(json.dumps({"id": "r-5"}))
+r = run_reboot([cool])
+assert r["status"] == "rebooting" and os.path.exists(marker), r
+os.unlink(marker)
+# pas de nvidia-smi -> pas d'attente
+open(req, "w").write(json.dumps({"id": "r-6"}))
+r = run_reboot([None])
+assert r["status"] == "rebooting" and r["waitedS"] == 0 and "indisponible" in r["detail"], r
+os.unlink(marker)
+# id hostile ou demarrage recent -> skipped, jamais de redemarrage
+open(req, "w").write(json.dumps({"id": "$(reboot)"}))
+r = run_reboot([cool])
+assert r["status"] == "skipped" and r["id"] is None and not os.path.exists(marker), r
+open(req, "w").write(json.dumps({"id": "r-7"}))
+r = run_reboot([cool], uptime=60.0)
+assert r["status"] == "skipped" and not os.path.exists(marker), r
+# dry-run -> done, rien d'execute
+open(req, "w").write(json.dumps({"id": "r-8"}))
+r = run_reboot([cool], dry_run=True)
+assert r["status"] == "done" and r["dryRun"] and not os.path.exists(marker), r
+# commande de redemarrage en echec -> failed
+open(req, "w").write(json.dumps({"id": "r-9"}))
+r = apply.safe_reboot(sd, sample=lambda: cool, sleep=lambda s: None, uptime=lambda: 3600.0,
+                      reboot_argv=["/bin/false"])
+assert r["status"] == "failed", r
+
 print("OK - tous les tests passent")

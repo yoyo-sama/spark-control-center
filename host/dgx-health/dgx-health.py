@@ -5,7 +5,9 @@
 # - DKMS module states, reboot-required flag and packages, failed systemd units;
 # - half-installed packages (dpkg --audit), NVIDIA Container Toolkit and CUDA toolkit versions;
 # - firmware known to fwupd and pending firmware updates (from fwupd's cached metadata,
-#   never refreshed here), and the installed versions of the key platform packages.
+#   never refreshed here), and the installed versions of the key platform packages;
+# - where the root filesystem space goes (Docker, AI models, each home, rest of the system),
+#   measured with du at most once an hour (DISK_USAGE_EVERY_S) and carried over in between.
 # Read-only: every command only reads. Fixed argv, no shell, no argument accepted.
 # One-way flow: host -> health.json -> app. The app never triggers this script.
 #
@@ -177,10 +179,81 @@ def firmware():
     return out
 
 
+DISK_USAGE_EVERY_S = int(os.environ.get('DGX_DISK_USAGE_EVERY_S', '3600'))
+# Model stores inside a home (relative) or system-wide (absolute). Counted as "models" and
+# subtracted from their home so that no byte is counted twice.
+MODEL_DIRS_IN_HOME = ['.cache/huggingface', '.ollama', 'comfyui-spark/models', '.cache/torch', '.lmstudio/models']
+MODEL_DIRS_SYSTEM = ['usr/share/ollama/.ollama', 'var/lib/ollama']
+
+
+def du(p):
+    # -x: stay on the root filesystem (a mounted data disk is not "root space").
+    out = run(['du', '-sx', '-B1', p], timeout=900)
+    try:
+        return int(out.split()[0]) if out else None
+    except (ValueError, IndexError):
+        return None
+
+
+def disk_usage(previous, now):
+    prev = (previous or {}).get('diskUsage')
+    if isinstance(prev, dict) and isinstance(prev.get('measuredEpoch'), (int, float)) \
+            and now - prev['measuredEpoch'] < DISK_USAGE_EVERY_S:
+        return prev
+    try:
+        st = os.statvfs(ROOT)
+    except OSError:
+        return None
+    total = st.f_blocks * st.f_frsize
+    used = (st.f_blocks - st.f_bfree) * st.f_frsize
+    items = []
+
+    def add(category, label, p, size):
+        if size:
+            items.append({'category': category, 'label': label, 'path': '/' + os.path.relpath(p, ROOT), 'bytes': size})
+
+    docker = path('var/lib/docker')
+    if os.path.isdir(docker):
+        add('docker', 'Docker (images, containers, volumes)', docker, du(docker))
+    for rel in MODEL_DIRS_SYSTEM:
+        d = path(rel)
+        if os.path.isdir(d):
+            add('models', '/' + rel, d, du(d))
+    homes = path('home')
+    try:
+        users = sorted(n for n in os.listdir(homes) if os.path.isdir(os.path.join(homes, n)))
+    except OSError:
+        users = []
+    for user in users:
+        h = os.path.join(homes, user)
+        total_home = du(h)
+        models = 0
+        for rel in MODEL_DIRS_IN_HOME:
+            d = os.path.join(h, rel)
+            if os.path.isdir(d) and not os.path.islink(d):
+                size = du(d)
+                if size:
+                    models += size
+                    add('models', '~%s/%s' % (user, rel), d, size)
+        if total_home is not None:
+            add('home', '/home/%s (without models)' % user, h, max(0, total_home - models))
+    counted = sum(i['bytes'] for i in items)
+    items.append({'category': 'system', 'label': 'System and everything else', 'path': '/',
+                  'bytes': max(0, used - counted)})
+    return {'measuredAt': datetime.fromtimestamp(now, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+            'measuredEpoch': now, 'fsTotalBytes': total, 'fsUsedBytes': used, 'items': items}
+
+
 def main():
     if len(sys.argv) > 1:
         print('dgx-health.py takes no arguments', file=sys.stderr)
         return 2
+    try:
+        with open(OUT) as f:
+            previous = json.load(f)
+    except (OSError, ValueError):
+        previous = None
+    now = datetime.now(timezone.utc).timestamp()
     payload = {
         'generatedAt': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
         'xid': xid_errors(),
@@ -192,6 +265,7 @@ def main():
         'cudaToolkit': cuda_toolkit_version(),
         'firmware': firmware(),
         'packages': packages(),
+        'diskUsage': disk_usage(previous, now),
     }
     out_dir = os.path.dirname(OUT)
     os.makedirs(out_dir, exist_ok=True)

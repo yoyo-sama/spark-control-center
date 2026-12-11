@@ -54,7 +54,7 @@ def fake(bindir, name, stdout):
 
 
 class DgxHealthTest(unittest.TestCase):
-    def run_script(self, tools, files=(), dispatch=None):
+    def run_script(self, tools, files=(), dispatch=None, previous=None, dirs=()):
         root = tempfile.mkdtemp()
         bindir = os.path.join(root, 'bin')
         os.makedirs(bindir)
@@ -67,7 +67,13 @@ class DgxHealthTest(unittest.TestCase):
             os.makedirs(os.path.dirname(os.path.join(fakeroot, rel)), exist_ok=True)
             with open(os.path.join(fakeroot, rel), 'w') as f:
                 f.write(content)
+        for rel in dirs:
+            os.makedirs(os.path.join(fakeroot, rel), exist_ok=True)
         out = os.path.join(root, 'state', 'health.json')
+        if previous is not None:
+            os.makedirs(os.path.dirname(out))
+            with open(out, 'w') as f:
+                json.dump(previous, f)
         env = {'PATH': bindir, 'DGX_HEALTH_OUT': out, 'DGX_HEALTH_ROOT': fakeroot}
         p = subprocess.run([sys.executable, '-I', SCRIPT], env=env, capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr)
@@ -112,6 +118,49 @@ class DgxHealthTest(unittest.TestCase):
         d = self.run_script({}, dispatch={'fwupdmgr': {'get-devices': json.dumps(FWUPD_DEVICES),
                                                         'get-updates': 'No updatable devices'}})
         self.assertEqual([f['update'] for f in d['firmware']], [None, None])
+
+    def test_disk_usage_without_double_counting(self):
+        du = {'*/var/lib/docker': '5000', '*/.cache/huggingface': '3000', '*/.ollama': '1000', '*/home/spark': '4500'}
+        dirs = ['var/lib/docker', 'home/spark/.cache/huggingface', 'home/spark/.ollama', 'home/empty']
+        # du is called as: du -sx -B1 <path> -> dispatch on the 3rd argument
+        root = tempfile.mkdtemp()
+        bindir = os.path.join(root, 'bin')
+        os.makedirs(bindir)
+        body = '#!/bin/sh\ncase "$3" in\n' + ''.join('  %s) echo "%s\t$3";;\n' % (k, v) for k, v in du.items()) + 'esac\n'
+        with open(os.path.join(bindir, 'du'), 'w') as f:
+            f.write(body)
+        os.chmod(os.path.join(bindir, 'du'), 0o755)
+        fakeroot = os.path.join(root, 'root')
+        for rel in dirs:
+            os.makedirs(os.path.join(fakeroot, rel))
+        out = os.path.join(root, 'state', 'health.json')
+        env = {'PATH': bindir, 'DGX_HEALTH_OUT': out, 'DGX_HEALTH_ROOT': fakeroot}
+        subprocess.run([sys.executable, '-I', SCRIPT], env=env, check=True)
+        with open(out) as f:
+            usage = json.load(f)['diskUsage']
+        by = {i['label']: (i['category'], i['bytes']) for i in usage['items']}
+        self.assertEqual(by['Docker (images, containers, volumes)'], ('docker', 5000))
+        self.assertEqual(by['~spark/.cache/huggingface'], ('models', 3000))
+        self.assertEqual(by['~spark/.ollama'], ('models', 1000))
+        self.assertEqual(by['/home/spark (without models)'], ('home', 500))
+        self.assertNotIn('/home/empty (without models)', by)  # du gave nothing
+        self.assertEqual(by['System and everything else'][0], 'system')
+        # second run within the hour: carried over, du not called again (it would now fail)
+        os.unlink(os.path.join(bindir, 'du'))
+        subprocess.run([sys.executable, '-I', SCRIPT], env=env, check=True)
+        with open(out) as f:
+            again = json.load(f)['diskUsage']
+        self.assertEqual(again['measuredEpoch'], usage['measuredEpoch'])
+        # an hour later it is measured again (and du is gone: only the system line remains)
+        with open(out) as f:
+            snap = json.load(f)
+        snap['diskUsage']['measuredEpoch'] -= 3601
+        with open(out, 'w') as f:
+            json.dump(snap, f)
+        subprocess.run([sys.executable, '-I', SCRIPT], env=env, check=True)
+        with open(out) as f:
+            third = json.load(f)['diskUsage']
+        self.assertEqual([i['category'] for i in third['items']], ['system'])
 
     def test_nothing_available(self):
         d = self.run_script({})

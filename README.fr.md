@@ -18,6 +18,8 @@ La barre latérale comporte quatre sections :
   - **Thermique et ventilateurs** (lecture seule) : vitesse des deux ventilateurs ACPI, zones thermiques ACPI (SoC, GPU, clusters CPU, uncore) et versions BIOS / Embedded Controller — exposés depuis le BIOS 5.0 ; les ventilateurs restent pilotés par l'EC
   - **Stockage** (lecture seule) : modèle, technologie (SSD NVMe / SSD / HDD) et interface (génération et voies PCIe), capacité, température de chaque disque, puis point de montage, système de fichiers et espace libre par partition, et **santé SMART** des NVMe (usure, réserve, erreurs média, heures de fonctionnement, arrêts brutaux, volume lu/écrit) via un timer hôte
   - **Mémoire unifiée** : une barre qui répartit la mémoire partagée CPU/GPU entre chaque processus CUDA (avec son conteneur), le reste de l'usage, le cache de pages récupérable et la mémoire libre, les plus gros processus, et un bouton **Vider le cache de pages** appliqué par l'hôte
+  - **Espace disque** : ce qui remplit le système de fichiers racine (Docker, dossiers de modèles Hugging Face / Ollama / ComfyUI / LM Studio, répertoires personnels hors modèles, reste du système), mesuré chaque heure par l'hôte avec `du` en priorité basse
+  - **Redémarrage propre** : un bouton **Redémarrer** avec confirmation ; l'hôte attend que le GPU soit au repos et refroidi (au plus 5 minutes, annulable pendant l'attente) puis redémarre
   - **Réglages** : plafond d'horloge GPU (préréglages **Équilibré 2200** / **Efficace 1800 MHz**), plafond CPU (cœurs X925), mode persistance, swap, `vm.swappiness`, monitoring thermique
   - **Un interrupteur ne ment jamais** : chaque réglage désiré est comparé à ce que la machine rapporte réellement, avec un état explicite par réglage (`ok`, `pending`, `failed`, `skipped`, `diverged`, `unverified`, `unset`) — certains firmwares GB10 ignorent silencieusement `nvidia-smi -lgc`, et une interface qui se contenterait de renvoyer la demande mentirait
   - **Uniquement ce que vous posez** : les réglages auxquels l'utilisateur n'a pas touché ne sont pas persistés
@@ -162,19 +164,23 @@ sudo install -m 644 host/gb10-tuning/gb10-tuning.path \
                     host/gb10-tuning/gb10-tuning.service \
                     host/gb10-tuning/gb10-thermal-monitor.service \
                     host/gb10-tuning/gb10-drop-caches.path \
-                    host/gb10-tuning/gb10-drop-caches.service /etc/systemd/system/
+                    host/gb10-tuning/gb10-drop-caches.service \
+                    host/gb10-tuning/gb10-reboot.path \
+                    host/gb10-tuning/gb10-reboot.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now gb10-tuning.path gb10-tuning.service gb10-drop-caches.path
+sudo systemctl enable --now gb10-tuning.path gb10-tuning.service gb10-drop-caches.path gb10-reboot.path
 ```
 
 **Vider le cache de pages.** Ce n'est pas un état désiré (rien à rejouer au boot), d'où un chemin à part : l'app dépose `/etc/gb10-tuning/drop-caches.request` (un identifiant aléatoire, rien d'autre), `gb10-drop-caches.path` lance `gb10-apply.py --drop-caches`, qui supprime la demande, fait `sync` puis écrit `3` dans `/proc/sys/vm/drop_caches` et note la mémoire libérée dans `drop-caches.result`. Au plus un vidage toutes les 30 secondes. Utile sur le GB10 car CUDA ne récupère pas toujours le cache de pages : un gros modèle peut échouer à se charger alors que `MemAvailable` semble suffisant.
+
+**Redémarrage propre.** Même schéma : l'app dépose `/etc/gb10-tuning/reboot.request` (un identifiant aléatoire), `gb10-reboot.path` lance `gb10-apply.py --reboot`, qui supprime la demande puis interroge `nvidia-smi` toutes les 5 secondes et attend 3 mesures de suite à 10 % d'utilisation GPU et 60 °C au plus (au plus 5 minutes : au-delà, il redémarre quand même), avant `sync` et `systemctl reboot`. L'avancement est écrit dans `reboot.result` ; `reboot.cancel`, déposé par le bouton **Annuler**, interrompt l'attente. Garde-fou : rien n'est fait si la machine a démarré il y a moins de 5 minutes. L'API exige `{"confirm": "reboot"}` dans le corps. **Comme l'app n'a pas d'authentification, toute personne qui peut l'ouvrir peut redémarrer la machine** (choix assumé). Idée reprise de `gb10-safe-reboot.sh` de [MyDGX](https://github.com/yadox666/MyDGX) (licence MIT), réimplémentée.
 
 `gb10-thermal-monitor.service` pointe sur `thermal-monitor.sh` par un chemin absolu : systemd n'expanse pas `$HOME`, adaptez donc cette ligne `ExecStart=` à la machine avant d'installer l'unité.
 
 ### Désinstallation
 
 ```bash
-sudo systemctl disable --now gb10-tuning.path gb10-tuning.service gb10-drop-caches.path
+sudo systemctl disable --now gb10-tuning.path gb10-tuning.service gb10-drop-caches.path gb10-reboot.path
 sudo nvidia-smi -rgc
 for f in /sys/devices/system/cpu/cpu*/cpufreq; do cat $f/cpuinfo_max_freq | sudo tee $f/scaling_max_freq >/dev/null; done
 ```
@@ -249,6 +255,8 @@ Sans le timer installé, `/api/updates` renvoie quand même 200 avec `pipelineIn
 ## Santé de la plateforme
 
 Pilote, CUDA, noyau et runtimes Docker sont lus par l'app elle-même. Le reste demande root ou des chemins de l'hôte, d'où le même flux **à sens unique hôte → app** : `dgx-health.timer` lance `dgx-health.py` au boot puis toutes les 15 minutes, qui lit `journalctl -k` (erreurs Xid NVIDIA des 7 derniers jours), `dkms status`, `/var/run/reboot-required`, `systemctl list-units --state=failed`, `dpkg --audit`, `nvidia-ctk --version`, `/usr/local/cuda/version.json`, `fwupdmgr get-devices` / `get-updates` (métadonnées en cache uniquement, jamais rafraîchies) et `dpkg-query` pour les paquets clés, puis écrit `/var/lib/spark-control-center/health.json`. Toutes les commandes ne font que lire.
+
+Une fois par heure, le même script mesure aussi avec `du -sx` ce qui occupe le système de fichiers racine : `/var/lib/docker`, les dossiers de modèles connus (`~/.cache/huggingface`, `~/.ollama`, `~/comfyui-spark/models`, `~/.cache/torch`, `~/.lmstudio/models`, `/usr/share/ollama/.ollama`, `/var/lib/ollama`) et chaque `/home/<user>` hors modèles ; le reste du disque utilisé est « système et le reste ». Le service tourne en `Nice=19` et `IOSchedulingClass=idle` pour ne pas gêner une inférence en cours.
 
 - **Critique** : `nvidia-smi` échoue (par exemple « Driver/library version mismatch »), ou Xid matériel/firmware (48, 63, 64, 74, 79, 92, 94, 95, 119, 120). **Avertissement** : module nvidia chargé plus ancien que les paquets du pilote (redémarrer), runtime Docker `nvidia` absent, Xid applicatif (13, 31, 43…), module DKMS non installé, redémarrage requis, services en échec, paquets à moitié installés.
 - Sans le timer, ces lignes apparaissent « inconnu » ; le reste fonctionne.
@@ -355,7 +363,10 @@ sudo rm /usr/local/sbin/nvme-smart.py /etc/systemd/system/nvme-smart.service /et
 | GET | `/api/gb10/thermal` | Ventilateurs (tr/min, niveau ACPI), zones thermiques, versions BIOS / EC (lecture seule) |
 | GET | `/api/gb10/memory` | Mémoire unifiée : processus CUDA, reste de l'usage, cache récupérable, libre, plus gros processus, dernier vidage du cache |
 | POST | `/api/gb10/memory/drop-caches` | Demande à l'hôte de vider le cache de pages (202, 409 si une demande est en attente) |
-| GET | `/api/gb10/storage` | Disques (modèle, technologie, interface, capacité, température) et partitions (point de montage, système de fichiers, espace libre), santé SMART des NVMe, lecture seule |
+| GET | `/api/gb10/reboot` | État du redémarrage propre (demande en attente, attente du GPU, dernier résultat) |
+| POST | `/api/gb10/reboot` | Demande un redémarrage propre ; corps `{"confirm": "reboot"}` obligatoire (202, 400 sans confirmation, 409 si déjà en cours) |
+| POST | `/api/gb10/reboot/cancel` | Annule un redémarrage en attente (409 s'il n'y en a pas) |
+| GET | `/api/gb10/storage` | Disques (modèle, technologie, interface, capacité, température) et partitions (point de montage, système de fichiers, espace libre), santé SMART des NVMe, répartition de l'espace du système de fichiers racine, lecture seule |
 | GET | `/api/apps` | Résumé du registre des apps |
 | GET | `/api/apps/:id` | Détail d'une app (détection, facts) |
 | POST | `/api/apps/:id/preview` | Aperçu d'une modification de config (diff + avertissements) |

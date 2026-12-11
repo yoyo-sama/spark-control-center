@@ -484,9 +484,25 @@ export interface DiskHealth {
   stale: boolean;
 }
 
+export interface DiskUsageItem {
+  category: 'docker' | 'models' | 'home' | 'system';
+  label: string;
+  path: string | null;
+  bytes: number;
+}
+
+export interface DiskUsage {
+  fsTotalBytes: number | null;
+  fsUsedBytes: number | null;
+  items: DiskUsageItem[];
+  measuredAt: string | null;
+  stale: boolean;
+}
+
 export interface StorageInfo {
   disks: StorageDisk[];
   smart: { installed: boolean; tools: string[] };
+  usage?: DiskUsage | null;
 }
 
 export interface MemorySegment {
@@ -577,4 +593,19 @@ export interface AuditEntry {
   detail: Record<string, string | number | boolean | null> | null;
   error: string | null;
   client: string | null;
+}
+
+export interface RebootStatus {
+  pending: boolean;
+  stuck: boolean;
+  waiting: boolean;
+  last: {
+    id: string | null;
+    status: 'waiting' | 'rebooting' | 'cancelled' | 'skipped' | 'failed' | 'done';
+    detail: string | null;
+    updatedAt: string | null;
+    waitedS: number | null;
+    dryRun: boolean;
+    gpu: { util: number | null; tempC: number | null; powerW: number | null } | null;
+  } | null;
 }

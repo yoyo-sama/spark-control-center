@@ -14,6 +14,7 @@ const cpufreq = require('./cpufreq');
 const thermal = require('./thermal');
 const storage = require('./storage');
 const memory = require('./memory');
+const reboot = require('./reboot');
 
 const execFileAsync = promisify(execFile);
 
@@ -279,6 +280,34 @@ router.post('/memory/drop-caches', (req, res) => {
   } catch (err) {
     if (err.code === 'PENDING') return res.status(409).json({ error: err.message });
     res.status(500).json({ error: `Cannot write the request in ${STATE_DIR}: ${err.message}` });
+  }
+});
+
+// Safe reboot (host waits for the GPU to be idle and cool). The body must say
+// {"confirm": "reboot"} so that a stray POST cannot reboot the machine.
+router.get('/reboot', (req, res) => {
+  res.json(reboot.readRebootStatus(STATE_DIR));
+});
+
+router.post('/reboot', (req, res) => {
+  if (!req.body || req.body.confirm !== 'reboot') {
+    return res.status(400).json({ error: 'Missing confirmation ({"confirm": "reboot"})' });
+  }
+  try {
+    const id = reboot.requestReboot(STATE_DIR);
+    res.status(202).json({ id });
+  } catch (err) {
+    if (err.code === 'PENDING') return res.status(409).json({ error: err.message });
+    res.status(500).json({ error: `Cannot write the request in ${STATE_DIR}: ${err.message}` });
+  }
+});
+
+router.post('/reboot/cancel', (req, res) => {
+  try {
+    if (!reboot.cancelReboot(STATE_DIR)) return res.status(409).json({ error: 'No reboot in progress' });
+    res.json({ cancelled: true });
+  } catch (err) {
+    res.status(500).json({ error: `Cannot write in ${STATE_DIR}: ${err.message}` });
   }
 });
 

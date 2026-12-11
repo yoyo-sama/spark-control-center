@@ -1,0 +1,8 @@
+[Unit]
+Description=Reboot on request, once the GPU is idle and cool (at most 5 min wait)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/gb10-apply.py --reboot
+# 5 min of waiting + nvidia-smi samples + the reboot call itself.
+TimeoutStartSec=10min

@@ -19,6 +19,8 @@ const ACTIONS = [
   ['PUT', /^\/api\/gb10\/state$/, 'GB10 settings changed', () => 'GB10'],
   ['POST', /^\/api\/gb10\/reapply$/, 'GB10 settings re-applied', () => 'GB10'],
   ['POST', /^\/api\/gb10\/memory\/drop-caches$/, 'Page cache drop requested', () => 'GB10'],
+  ['POST', /^\/api\/gb10\/reboot$/, 'Reboot requested', () => 'GB10'],
+  ['POST', /^\/api\/gb10\/reboot\/cancel$/, 'Reboot cancelled', () => 'GB10'],
   ['POST', /^\/api\/containers\/([^/]+)\/start$/, 'Container started', (m) => m[1]],
   ['POST', /^\/api\/containers\/([^/]+)\/stop$/, 'Container stopped', (m) => m[1]],
   ['POST', /^\/api\/containers\/([^/]+)\/restart$/, 'Container restarted', (m) => m[1]],
@@ -55,7 +57,7 @@ function detailFor(method, p, body, responseBody) {
   }
   if (responseBody && typeof responseBody === 'object') {
     if (typeof responseBody.backup === 'string') d.backup = responseBody.backup;
-    if (typeof responseBody.id === 'string' && p.endsWith('/drop-caches')) d.requestId = responseBody.id;
+    if (typeof responseBody.id === 'string' && (p.endsWith('/drop-caches') || p.endsWith('/reboot'))) d.requestId = responseBody.id;
   }
   return Object.keys(d).length ? d : null;
 }
