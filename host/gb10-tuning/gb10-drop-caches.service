@@ -1,0 +1,6 @@
+[Unit]
+Description=Drop the page cache on request (sync + drop_caches=3)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/gb10-apply.py --drop-caches

@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch for a page cache drop request from Spark Control Center
+
+[Path]
+PathExists=/etc/gb10-tuning/drop-caches.request
+Unit=gb10-drop-caches.service
+
+[Install]
+WantedBy=paths.target

@@ -13,6 +13,7 @@ const { memo } = require('./metrics');
 const cpufreq = require('./cpufreq');
 const thermal = require('./thermal');
 const storage = require('./storage');
+const memory = require('./memory');
 
 const execFileAsync = promisify(execFile);
 
@@ -233,6 +234,52 @@ router.get('/thermal', async (req, res) => {
 const readStorage = memo(async () => storage.readStorage(), 5000);
 router.get('/storage', async (req, res) => {
   res.json(await readStorage());
+});
+
+// Unified memory: one bar for CUDA processes / other use / reclaimable cache / free,
+// plus the biggest processes. Container names resolve the CUDA processes' cgroups.
+async function readGpuApps() {
+  try {
+    const { stdout } = await execFileAsync('nvidia-smi', [
+      '--query-compute-apps=pid,process_name,used_memory',
+      '--format=csv,noheader,nounits',
+    ]);
+    return memory.parseComputeApps(stdout);
+  } catch {
+    return [];
+  }
+}
+
+async function readContainerNames() {
+  try {
+    const list = await docker.listContainers({ all: true });
+    return new Map(list.map((c) => [c.Id, (c.Names[0] || '').replace(/^\//, '') || c.Id.slice(0, 12)]));
+  } catch {
+    return new Map();
+  }
+}
+
+const readMemory = memo(async () => {
+  const [gpuApps, containerNames] = await Promise.all([readGpuApps(), readContainerNames()]);
+  return memory.readMemory({ procRoot: process.env.HOST_PROC || '/proc', gpuApps, containerNames });
+}, 3000);
+
+router.get('/memory', async (req, res) => {
+  const info = await readMemory();
+  if (!info) return res.status(503).json({ error: 'Cannot read /proc/meminfo' });
+  res.json({ ...info, dropCaches: memory.readDropStatus(STATE_DIR) });
+});
+
+// Drops the page cache through the host (apply.py --drop-caches). The request carries
+// a random id and nothing else; the host decides everything else.
+router.post('/memory/drop-caches', (req, res) => {
+  try {
+    const id = memory.requestDrop(STATE_DIR);
+    res.status(202).json({ id });
+  } catch (err) {
+    if (err.code === 'PENDING') return res.status(409).json({ error: err.message });
+    res.status(500).json({ error: `Cannot write the request in ${STATE_DIR}: ${err.message}` });
+  }
 });
 
 router.put('/state', async (req, res) => {

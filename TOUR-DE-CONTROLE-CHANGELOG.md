@@ -575,3 +575,40 @@ un faux `/sys` et un instantané factice.
 1. Installer le timer (commandes sous « Santé du stockage » du README) ; vérifier `command -v nvme`.
 2. `sudo systemctl start nvme-smart.service && cat /var/lib/spark-control-center/nvme-smart.json`.
 3. Comparer la carte « Storage » à `sudo nvme smart-log /dev/nvme0` (heures, cycles, arrêts brutaux, % utilisé).
+
+## 2026-12-11 — Carte « Unified memory » et vidage du cache de pages (lot 1 MyDGX, point 2)
+
+La PR #9 (santé SMART) est mergée le 2026-12-11. Point 2 du lot 1 repris de MyDGX : une carte mémoire
+unifiée dans la page GB10.
+
+**Lecture** (`backend/memory.js`, `GET /api/gb10/memory`, mémo 3 s) : `/proc/meminfo` découpe `MemTotal`
+en processus CUDA (`nvidia-smi --query-compute-apps=pid,process_name,used_memory`, conteneur retrouvé par
+le cgroup puis nommé via Docker), reste de l'usage (`MemTotal − MemAvailable − CUDA`), cache récupérable
+(`MemAvailable − MemFree`) et libre. Les segments font toujours exactement `MemTotal` : `MemFree` est
+plafonné à `MemAvailable`, et les segments CUDA sont mis à l'échelle si nvidia-smi annonce plus que
+l'usage. Les allocations CUDA ne sont pas dans le `VmRSS` des processus (mémoire du pilote), d'où la
+soustraction. Liste des 8 plus gros processus par `VmRSS` (`pid: host`).
+
+**Vidage du cache de pages.** Pas un état désiré (rien à rejouer au boot), donc pas une clé de
+`state.json` : l'app dépose `drop-caches.request` (un UUID aléatoire, rien d'autre ; 409 si une demande
+attend déjà, sauf si elle traîne depuis plus de 2 min), la nouvelle unité `gb10-drop-caches.path`
+(`PathExists=`) lance `gb10-apply.py --drop-caches`. `apply.py` supprime la demande **avant** tout (une
+demande invalide ne relance pas l'unité en boucle), n'en recopie que l'id s'il respecte `[a-z0-9-]{1,64}`,
+refuse un second vidage réel à moins de 30 s, puis `os.sync()` + `3` dans `/proc/sys/vm/drop_caches`, et
+écrit `drop-caches.result` (MemFree avant / après). `GB10_DRY_RUN=1` respecté. Côté UI : bouton
+« Drop page cache » avec confirmation, résultat du dernier vidage, avertissement si aucune unité hôte
+ne prend la demande.
+
+Fichiers : `backend/memory.js` (+ `memory.test.js`, 7 tests), `gb10.js` (2 routes),
+`host/gb10-tuning/apply.py` (+ cas 13 de `test_apply.py`), `gb10-drop-caches.{path,service}` (neufs),
+`frontend/src/components/MemoryCard.tsx` (entre les cartes thermique et stockage), `types.ts`. Rendu vérifié
+dans Chromium avec un faux `/proc` et un faux `nvidia-smi` ; aller-retour demande → `apply.py
+--drop-caches` en dry-run → résultat relu par l'API vérifié en local.
+
+## ⏳ TEST EN ATTENTE — mémoire unifiée et vidage du cache sur le GB10 (posé le 2026-12-11, non joué)
+
+1. Réinstaller `apply.py` et installer `gb10-drop-caches.{path,service}` (README, « Réglages GB10 »).
+2. Vérifier que `nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv` donne bien
+   une mémoire par processus sur le GB10 (sinon les segments CUDA restent vides) et comparer la barre à
+   `free -h`.
+3. Cliquer « Drop page cache » : le cache récupérable doit chuter et « Last drop » afficher les Go libérés.
