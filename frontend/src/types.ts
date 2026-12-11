@@ -535,3 +535,32 @@ export interface HealthInfo {
   checks: HealthCheck[];
   snapshot: { installed: boolean; generatedAt: string | null; stale: boolean };
 }
+
+export interface FirmwareInfo {
+  connectx: { model: string; hcaType: string | null; boardId: string | null; firmware: string; devices: string[]; interfaces: string[] }[];
+  fwupd: {
+    name: string | null;
+    vendor: string | null;
+    version: string | null;
+    plugin: string | null;
+    update: { version: string | null; summary: string | null; urgency: string | null } | null;
+  }[] | null;
+  pendingFirmware: number;
+  packages: { name: string; version: string }[] | null;
+  snapshotInstalled: boolean;
+  generatedAt: string | null;
+}
+
+export type HistoryField =
+  | 'cpu' | 'mem' | 'swap' | 'gpuUtil' | 'gpuTemp' | 'gpuPower' | 'gpuClock' | 'hotC' | 'netRx' | 'netTx' | 'diskR' | 'diskW';
+
+export interface HistoryInfo {
+  range: '1h' | '6h' | '24h' | '7d';
+  start: number;
+  end: number;
+  step: number;
+  samples: number;
+  oldest: number | null;
+  points: ({ t: number } & Record<string, number | null>)[];
+  summary: Record<HistoryField, { avg: number; max: number } | null>;
+}

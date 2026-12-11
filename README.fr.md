@@ -12,6 +12,8 @@ La barre latérale comporte quatre sections :
 
 - **GB10** — la vue d'accueil, étiquetée dynamiquement avec le nom de la machine détectée. Réglage GPU et thermique :
   - **Santé de la plateforme** (lecture seule) : OS et build DGX, noyau, pilote NVIDIA (et concordance du module chargé), CUDA, runtime Docker `nvidia`, erreurs Xid des 7 derniers jours, modules DKMS, redémarrage requis, services en échec, paquets à moitié installés ; aussi remonté dans les Insights
+  - **Firmware** (lecture seule) : versions des firmwares connus de fwupd et mises à jour disponibles, cartes ConnectX (modèle, firmware, PSID, ports) lues dans sysfs, et versions installées des paquets clés (noyau, pilote NVIDIA, CUDA, Docker, toolkit, paquets DGX)
+  - **Historique** : un échantillon de télémétrie par minute conservé 7 jours (CPU, mémoire, utilisation / puissance / température GPU, zone thermique la plus chaude, réseau, disque), fenêtres 1 h / 6 h / 24 h / 7 j avec navigation vers le passé, moyenne et pic par fenêtre
   - **Thermique et ventilateurs** (lecture seule) : vitesse des deux ventilateurs ACPI, zones thermiques ACPI (SoC, GPU, clusters CPU, uncore) et versions BIOS / Embedded Controller — exposés depuis le BIOS 5.0 ; les ventilateurs restent pilotés par l'EC
   - **Stockage** (lecture seule) : modèle, technologie (SSD NVMe / SSD / HDD) et interface (génération et voies PCIe), capacité, température de chaque disque, puis point de montage, système de fichiers et espace libre par partition, et **santé SMART** des NVMe (usure, réserve, erreurs média, heures de fonctionnement, arrêts brutaux, volume lu/écrit) via un timer hôte
   - **Mémoire unifiée** : une barre qui répartit la mémoire partagée CPU/GPU entre chaque processus CUDA (avec son conteneur), le reste de l'usage, le cache de pages récupérable et la mémoire libre, les plus gros processus, et un bouton **Vider le cache de pages** appliqué par l'hôte
@@ -106,7 +108,7 @@ docker compose up -d --build
 `docker compose up -d --build` s'occupe de tout : il reconstruit l'image unique à partir des nouvelles sources (frontend + backend), arrête le conteneur obsolète et en démarre un nouveau, en réutilisant les réglages de `docker-compose.yml` (socket Docker, `pid: host`, réservation GPU, mappage de port).
 
 La mise à jour est sans risque pour votre environnement :
-- l'application est **sans état** (pas de base de données, aucune donnée locale à sauvegarder)
+- le seul état écrit par l'application est l'**historique de télémétrie** (un fichier JSON Lines par jour, 7 jours) dans le volume nommé `scc-data` : il survit à `docker compose up -d --build` ; `docker volume rm spark-control-center_scc-data` (app arrêtée) l'efface. Pas de base de données, rien d'autre à sauvegarder
 - les conteneurs qu'elle gère ne **sont pas affectés** — ils continuent de tourner pendant la mise à jour
 - votre préférence de thème est stockée dans le navigateur et survit aux mises à jour
 
@@ -245,7 +247,7 @@ Sans le timer installé, `/api/updates` renvoie quand même 200 avec `pipelineIn
 
 ## Santé de la plateforme
 
-Pilote, CUDA, noyau et runtimes Docker sont lus par l'app elle-même. Le reste demande root ou des chemins de l'hôte, d'où le même flux **à sens unique hôte → app** : `dgx-health.timer` lance `dgx-health.py` au boot puis toutes les 15 minutes, qui lit `journalctl -k` (erreurs Xid NVIDIA des 7 derniers jours), `dkms status`, `/var/run/reboot-required`, `systemctl list-units --state=failed`, `dpkg --audit`, `nvidia-ctk --version` et `/usr/local/cuda/version.json`, puis écrit `/var/lib/spark-control-center/health.json`. Toutes les commandes ne font que lire.
+Pilote, CUDA, noyau et runtimes Docker sont lus par l'app elle-même. Le reste demande root ou des chemins de l'hôte, d'où le même flux **à sens unique hôte → app** : `dgx-health.timer` lance `dgx-health.py` au boot puis toutes les 15 minutes, qui lit `journalctl -k` (erreurs Xid NVIDIA des 7 derniers jours), `dkms status`, `/var/run/reboot-required`, `systemctl list-units --state=failed`, `dpkg --audit`, `nvidia-ctk --version`, `/usr/local/cuda/version.json`, `fwupdmgr get-devices` / `get-updates` (métadonnées en cache uniquement, jamais rafraîchies) et `dpkg-query` pour les paquets clés, puis écrit `/var/lib/spark-control-center/health.json`. Toutes les commandes ne font que lire.
 
 - **Critique** : `nvidia-smi` échoue (par exemple « Driver/library version mismatch »), ou Xid matériel/firmware (48, 63, 64, 74, 79, 92, 94, 95, 119, 120). **Avertissement** : module nvidia chargé plus ancien que les paquets du pilote (redémarrer), runtime Docker `nvidia` absent, Xid applicatif (13, 31, 43…), module DKMS non installé, redémarrage requis, services en échec, paquets à moitié installés.
 - Sans le timer, ces lignes apparaissent « inconnu » ; le reste fonctionne.
@@ -302,6 +304,8 @@ sudo rm /usr/local/sbin/nvme-smart.py /etc/systemd/system/nvme-smart.service /et
 ```
 ├── backend/
 │   ├── index.js        # API REST, WebSocket exec, déploiement GitHub, fichiers statiques
+│   ├── firmware.js     # Firmware (fwupd, ConnectX) et versions installées
+│   ├── history.js      # Historique de télémétrie (échantillon par minute, JSONL par jour, 7 jours)
 │   ├── health.js       # Contrôles de santé de la plateforme
 │   ├── memory.js       # Mémoire unifiée + demande de vidage du cache de pages
 │   ├── gb10.js         # État désiré/réel GB10
@@ -360,6 +364,8 @@ sudo rm /usr/local/sbin/nvme-smart.py /etc/systemd/system/nvme-smart.service /et
 | POST | `/api/skills/apply` | Appliquer une modification de skill prévisualisée |
 | GET | `/api/insights` | Résultats du moteur d'insights |
 | GET | `/api/health` | Contrôles de santé de la plateforme (pilote, CUDA, Xid, DKMS, redémarrage, services, paquets) |
+| GET | `/api/firmware` | Firmware (appareils fwupd et mises à jour disponibles, cartes ConnectX) et versions installées des paquets clés |
+| GET | `/api/history?range=1h\|6h\|24h\|7d&end=<ms>` | Historique de télémétrie de la fenêtre, réduit à 360 points au plus (moyenne et max chacun) |
 | GET | `/api/machine` | Identité machine |
 | GET | `/api/updates` | Mises à jour système (apt) |
 | WS | `/api/exec/:id` | Terminal interactif |

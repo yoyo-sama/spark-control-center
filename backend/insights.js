@@ -8,6 +8,7 @@ const RULES = require('./rules');
 const { readSummary } = require('./updates');
 const { readStorage } = require('./storage');
 const health = require('./health');
+const { readFirmware } = require('./firmware');
 
 const router = express.Router();
 const docker = new Docker({ socketPath: '/var/run/docker.sock' });
@@ -117,6 +118,13 @@ async function collectFacts() {
     portConflicts: await portConflictsFacts(),
     nvmeHealth: nvmeHealthFacts(),
     platformHealth: await platformHealthFacts(),
+    firmwareUpdates: (() => {
+      try {
+        return (readFirmware().fwupd || []).filter((d) => d.update);
+      } catch {
+        return [];
+      }
+    })(),
   };
   for (const app of APPS) facts[app.id] = await app.facts();
   return facts;

@@ -38,12 +38,16 @@ services:
       - /var/lib/update-notifier:/var/lib/update-notifier:ro
       - /var/lib/spark-control-center:/var/lib/spark-control-center:ro
       - /var/lib/apt/periodic:/var/lib/apt/periodic:ro
+      # Historique de télémétrie (un fichier JSONL par jour, 7 jours) : seul état écrit par l'app.
+      # Volume nommé : il survit aux rebuilds ; `docker volume rm spark-control-center_scc-data` l'efface.
+      - scc-data:/data
     extra_hosts:
       # ollama-api publie 11434 sur l'hôte et vit sur un autre réseau docker :
       # depuis ce conteneur, localhost ne l'atteint pas, la passerelle hôte si.
       - "host.docker.internal:host-gateway"
     environment:
       - PORT=3001
+      - HISTORY_DIR=/data/history
       - OLLAMA_URL=http://host.docker.internal:11434
       # Hors Docker le backend retombe sur le home de l'utilisateur courant ; dans le
       # conteneur il tourne en root, où ce home est /root et ne contient rien de tout
@@ -62,3 +66,6 @@ services:
             - driver: nvidia
               count: all
               capabilities: [gpu]
+
+volumes:
+  scc-data:

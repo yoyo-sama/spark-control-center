@@ -3,7 +3,9 @@
 # itself into /var/lib/spark-control-center/health.json:
 # - NVIDIA Xid errors in the kernel log of the last 7 days (journalctl needs root/adm);
 # - DKMS module states, reboot-required flag and packages, failed systemd units;
-# - half-installed packages (dpkg --audit), NVIDIA Container Toolkit and CUDA toolkit versions.
+# - half-installed packages (dpkg --audit), NVIDIA Container Toolkit and CUDA toolkit versions;
+# - firmware known to fwupd and pending firmware updates (from fwupd's cached metadata,
+#   never refreshed here), and the installed versions of the key platform packages.
 # Read-only: every command only reads. Fixed argv, no shell, no argument accepted.
 # One-way flow: host -> health.json -> app. The app never triggers this script.
 #
@@ -117,6 +119,64 @@ def cuda_toolkit_version():
         return None
 
 
+# Installed versions worth showing: kernel, NVIDIA driver/CUDA stack, containers, DGX packages.
+KEY_PACKAGES = re.compile(
+    r'^(linux-image-\S*nvidia\S*|nvidia-driver-\S+|nvidia-(kernel|utils)-\S+|libnvidia-compute-\S+|'
+    r'cuda-toolkit-\S+|cuda-drivers\S*|nvidia-container-toolkit|docker-ce|docker-ce-cli|containerd\.io|'
+    r'dgx-\S+|nvidia-dgx-\S+|nvidia-spark-\S+|fwupd|mlnx-\S+|doca-\S+)$')
+PACKAGES_KEEP = 60
+
+
+def packages():
+    out = run(['dpkg-query', '-W', '-f', '${db:Status-Abbrev}\t${Package}\t${Version}\n'])
+    if out is None:
+        return None
+    found = []
+    for line in out.splitlines():
+        parts = line.split('\t')
+        if len(parts) != 3 or not parts[0].startswith('ii'):
+            continue
+        if KEY_PACKAGES.match(parts[1]):
+            found.append({'name': parts[1], 'version': parts[2]})
+    return sorted(found, key=lambda p: p['name'])[:PACKAGES_KEEP]
+
+
+def _json(out):
+    try:
+        data = json.loads(out) if out else None
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _str(v, n=200):
+    return v[:n] if isinstance(v, str) else None
+
+
+def firmware():
+    # get-devices lists every device fwupd knows; get-updates the ones with a newer release
+    # in the metadata already downloaded by fwupd-refresh.timer (no network access here).
+    devices = _json(run(['fwupdmgr', 'get-devices', '--json'], timeout=60))
+    if devices is None:
+        return None
+    updates = _json(run(['fwupdmgr', 'get-updates', '--json', '--no-unreported-check',
+                         '--no-metadata-check'], timeout=60)) or {}
+    pending = {}
+    for d in updates.get('Devices') or []:
+        rel = (d.get('Releases') or [None])[0]
+        if isinstance(d, dict) and isinstance(rel, dict) and d.get('DeviceId'):
+            pending[d['DeviceId']] = {'version': _str(rel.get('Version'), 64), 'summary': _str(rel.get('Summary')),
+                                      'urgency': _str(rel.get('Urgency'), 16)}
+    out = []
+    for d in devices.get('Devices') or []:
+        if not isinstance(d, dict) or 'updatable' not in (d.get('Flags') or []):
+            continue
+        out.append({'name': _str(d.get('Name'), 120), 'vendor': _str(d.get('Vendor'), 80),
+                    'version': _str(d.get('Version'), 64), 'plugin': _str(d.get('Plugin'), 40),
+                    'update': pending.get(d.get('DeviceId'))})
+    return out
+
+
 def main():
     if len(sys.argv) > 1:
         print('dgx-health.py takes no arguments', file=sys.stderr)
@@ -130,6 +190,8 @@ def main():
         'dpkgAudit': dpkg_audit(),
         'containerToolkit': toolkit_version(),
         'cudaToolkit': cuda_toolkit_version(),
+        'firmware': firmware(),
+        'packages': packages(),
     }
     out_dir = os.path.dirname(OUT)
     os.makedirs(out_dir, exist_ok=True)
