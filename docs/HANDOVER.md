@@ -2,8 +2,8 @@
 
 > Document de passation : tout ce qu'un autre assistant (ou un humain) doit savoir pour reprendre le projet
 > à froid. **À tenir à jour à chaque changement notable** (voir `CLAUDE.md`).
-> Dernière mise à jour : 2026-12-11, sur `main` = `17bd97c` (merge de la PR #11, préréglages GPU) ; branche
-> `claude/project-thread-yeefdq` = centre de santé de la plateforme (lot 1 MyDGX, point 4).
+> Dernière mise à jour : 2026-12-11, sur `main` = `d83b67e` (merge de la PR #12, centre de santé) ; branche
+> `claude/project-thread-yeefdq` = firmware et versions installées (lot 1 MyDGX, point 5).
 
 ## 1. En une phrase
 
@@ -56,6 +56,7 @@ backend/
   index.js      API conteneurs, système, déploiement GitHub (SSE), terminal WS, montage des routeurs
   gb10.js       /api/gb10 : état désiré/réel, défaut plafond GPU 2100 MHz, statuts de divergence
   cpufreq.js    lecture des gros cœurs X925 (scaling_max_freq / cur_freq via /host/sys)
+  firmware.js   GET /api/firmware : cartes ConnectX (sysfs) + appareils fwupd et paquets clés (health.json)
   health.js     GET /api/health : contrôles de santé (nvidia-smi, module chargé, runtimes Docker + health.json)
   memory.js     GET /api/gb10/memory : mémoire unifiée (meminfo + processus CUDA de nvidia-smi) ;
                 POST /api/gb10/memory/drop-caches : dépose drop-caches.request pour l'hôte
@@ -97,8 +98,8 @@ host/
    `/var/lib/spark-control-center/updates.json` ; l'app lit aussi
    `/var/lib/update-notifier/updates-available`. L'app n'installe rien. Même flux pour la santé SMART :
    `nvme-smart.timer` écrit `/var/lib/spark-control-center/nvme-smart.json` (nvme-cli, sinon smartctl), et
-   `dgx-health.timer` écrit `health.json` (Xid via journalctl -k, DKMS, reboot-required, unités en échec, dpkg). On n'utilise **pas** l'API du DGX
-   Dashboard (auth propre, `127.0.0.1` seulement).
+   `dgx-health.timer` écrit `health.json` (Xid via journalctl -k, DKMS, reboot-required, unités en échec, dpkg,
+   firmware fwupd en cache, versions des paquets clés). On n'utilise **pas** l'API du DGX Dashboard (auth propre, `127.0.0.1` seulement).
 
 ## 4. Déploiement sur le GB10
 
@@ -113,8 +114,8 @@ host/
   - `/usr/local/sbin/dgx-updates.sh` + `dgx-updates.{service,timer}`.
   - `/usr/local/sbin/nvme-smart.py` + `nvme-smart.{service,timer}` : PR #9 mergée, **installation par
     Lionel non confirmée** (commandes dans « Santé du stockage » du README).
-  - `/usr/local/sbin/dgx-health.py` + `dgx-health.{service,timer}` : branche en cours, à installer après
-    merge (README, « Santé de la plateforme »).
+  - `/usr/local/sbin/dgx-health.py` + `dgx-health.{service,timer}` : PR #12 mergée, **installation par
+    Lionel non confirmée** ; la PR du point 5 modifie `dgx-health.py` (à réinstaller, unités inchangées).
   - `gb10-drop-caches.{path,service}` + `apply.py` avec `--drop-caches` : PR #10 mergée, **installation par
     Lionel non confirmée** (README, « Réglages GB10 »).
   - Après un changement de `apply.py`, d'une unité ou de `dgx-updates.sh` : réinstaller puis
@@ -175,7 +176,8 @@ conteneur non privilégié ; défaut plafond GPU 2100 MHz, CPU 3000 MHz suggér�
 
 | PR | Branche | État |
 |---|---|---|
-| #12 Centre de santé | `claude/project-thread-yeefdq` | Ouverte. Lot 1 MyDGX, point 4. Carte « Platform health » + `GET /api/health` + timer hôte `dgx-health` + règle Insights `platform-health`. Après merge : installer le timer, jouer le test « ⏳ centre de santé » du changelog. |
+| (à ouvrir) Firmware | `claude/project-thread-yeefdq` | Lot 1 MyDGX, point 5. Carte « Firmware » (fwupd + mises à jour en attente, ConnectX via sysfs, versions installées repliables) + `GET /api/firmware` + règle `firmware-update-pending`. `dgx-health.py` étendu : le réinstaller après merge. |
+| #12 Centre de santé | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`d83b67e`). Lot 1 MyDGX, point 4. Carte « Platform health » + `GET /api/health` + timer hôte `dgx-health` + règle Insights `platform-health`. Après merge : installer le timer, jouer le test « ⏳ centre de santé » du changelog. |
 | #11 Préréglages GPU | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`17bd97c`). Lot 1 MyDGX, point 3. Boutons « Balanced · 2200 » / « Efficient · 1800 » qui remplissent le champ du plafond GPU (Apply reste nécessaire). Frontend seul : un rebuild suffit. |
 | #10 Mémoire unifiée | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`927874a`). Lot 1 MyDGX, point 2. Carte « Unified memory » + bouton « Drop page cache » (`apply.py --drop-caches`, nouvelles unités `gb10-drop-caches.*`). Après merge : réinstaller `apply.py`, installer les unités, jouer le test « ⏳ mémoire unifiée » du changelog. |
 | #9 Santé SMART NVMe | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`25a0591`). Lot 1 MyDGX, point 1. Timer hôte `nvme-smart` + bloc « Health (SMART) » dans la carte Storage + règle `nvme-health`. Après merge : installer le timer avec `sudo` et jouer le test « ⏳ santé SMART » du changelog. |
@@ -190,7 +192,7 @@ conteneur non privilégié ; défaut plafond GPU 2100 MHz, CPU 3000 MHz suggér�
 | — | `claude/magical-goldberg-naini4` | Pas de PR : #2 + exploration OpenClaw/Hermes dans Apps (panneaux, édition des fichiers markdown). Antérieure à #4. |
 
 Tests réels en attente sur le GB10 : plafond GPU (protocole du 2026-09-12 dans le changelog, jamais joué),
-plafond CPU (protocole du 2026-11-13), santé SMART, mémoire unifiée et centre de santé (protocoles du 2026-12-11).
+plafond CPU (protocole du 2026-11-13), santé SMART, mémoire unifiée, centre de santé et firmware (protocoles du 2026-12-11).
 
 Les sorties brutes de l'exploration NemoClaw (`docs/exploration-agents/`) n'ont jamais été commitées et
 n'apparaissaient plus dans `~/spark-control-center` au 2026-11-23 (sans doute restées dans l'ancien
@@ -206,8 +208,8 @@ checkout de `~/Téléchargements`) ; l'essentiel est repris dans le document de 
 - Test manuel du plafond GPU sur le GB10 (voir plus haut). Le fil NVIDIA situe l'optimum Wh/token vers
   1800 MHz.
 - Module Agents : planification pas encore commencée.
-- Suite du lot 1 MyDGX (points 5 à 8, voir § 6). Le point 5 (firmware fwupd / ConnectX-7) peut
-  étendre `dgx-health.py`.
+- Suite du lot 1 MyDGX (points 6 à 8, voir § 6). Le point 6 (historique de télémétrie) rend l'app avec
+  état : choix de stockage à faire (SQLite → Node 22+, ou fichier JSON tournant).
 
 ## 9. Tester
 
