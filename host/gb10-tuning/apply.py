@@ -199,6 +199,95 @@ def write_result(result_path, result):
         f.write("\n")
 
 
+# Vidage du cache de pages, a la demande. Ce n'est pas un etat desire (rien a rejouer
+# au boot) : l'app depose drop-caches.request, gb10-drop-caches.path lance
+# "gb10-apply.py --drop-caches", qui supprime la demande, vide le cache et ecrit
+# drop-caches.result. Rien du fichier de demande n'atteint une commande : seul un
+# identifiant au format strict est recopie dans le resultat.
+DROP_REQUEST = "drop-caches.request"
+DROP_RESULT = "drop-caches.result"
+DROP_MIN_INTERVAL_S = 30
+DROP_ID_CHARS = set("abcdefghijklmnopqrstuvwxyz0123456789-")
+
+
+def read_meminfo(path="/proc/meminfo"):
+    """{"MemFree": octets, ...} ; {} si illisible."""
+    out = {}
+    try:
+        with open(path) as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) >= 2 and parts[0].endswith(":") and parts[1].isdigit():
+                    out[parts[0][:-1]] = int(parts[1]) * 1024
+    except OSError:
+        pass
+    return out
+
+
+def drop_caches(state_dir, dry_run=False, meminfo_path="/proc/meminfo",
+                drop_path="/proc/sys/vm/drop_caches", now=None):
+    """Traite une demande de vidage et retourne le resultat ecrit (ou None sans demande)."""
+    import time
+    now = time.time() if now is None else now
+    request_path = os.path.join(state_dir, DROP_REQUEST)
+    result_path = os.path.join(state_dir, DROP_RESULT)
+    try:
+        with open(request_path) as f:
+            raw = f.read(4096)
+    except OSError:
+        return None
+    # Supprimee d'abord : meme une demande invalide ne doit pas relancer l'unite .path en boucle.
+    try:
+        os.unlink(request_path)
+    except OSError:
+        pass
+    try:
+        req = json.loads(raw)
+    except ValueError:
+        req = None
+    rid = req.get("id") if isinstance(req, dict) else None
+    if not (isinstance(rid, str) and 0 < len(rid) <= 64 and set(rid) <= DROP_ID_CHARS):
+        rid = None
+
+    result = {"id": rid, "at": now_iso(), "dryRun": dry_run, "status": "ok", "detail": "",
+              "freeBeforeBytes": None, "freeAfterBytes": None, "freedBytes": None}
+    previous = None
+    try:
+        with open(result_path) as f:
+            previous = json.load(f)
+    except (OSError, ValueError):
+        pass
+    result["atEpoch"] = now
+    # Seul un vrai vidage reussi compte pour l'intervalle minimal.
+    last = None
+    if isinstance(previous, dict) and previous.get("status") == "ok" and not previous.get("dryRun"):
+        if isinstance(previous.get("atEpoch"), (int, float)):
+            last = previous["atEpoch"]
+    if rid is None:
+        result.update(status="skipped", detail="demande invalide (id attendu [a-z0-9-]{1,64})")
+    elif last is not None and 0 <= now - last < DROP_MIN_INTERVAL_S:
+        result.update(status="skipped", detail="dernier vidage il y a moins de %d s" % DROP_MIN_INTERVAL_S)
+    else:
+        before = read_meminfo(meminfo_path).get("MemFree")
+        if dry_run:
+            result["detail"] = "dry-run : sync + echo 3 > %s non execute" % drop_path
+        else:
+            try:
+                os.sync()
+                with open(drop_path, "w") as f:
+                    f.write("3\n")
+                result["detail"] = "sync + echo 3 > %s" % drop_path
+            except OSError as e:
+                result.update(status="failed", detail="%s: %s" % (drop_path, e))
+        after = read_meminfo(meminfo_path).get("MemFree")
+        result["freeBeforeBytes"] = before
+        result["freeAfterBytes"] = after
+        if before is not None and after is not None:
+            result["freedBytes"] = max(0, after - before)
+    write_result(result_path, result)
+    return result
+
+
 def main():
     dry_run = "--dry-run" in sys.argv[1:] or os.environ.get("GB10_DRY_RUN") == "1"
     state_dir = os.environ.get("GB10_STATE_DIR", "/etc/gb10-tuning")
@@ -207,6 +296,10 @@ def main():
     applied_at = now_iso()
 
     os.makedirs(state_dir, exist_ok=True)
+
+    if "--drop-caches" in sys.argv[1:]:
+        drop_caches(state_dir, dry_run=dry_run)
+        return
 
     try:
         with open(state_path) as f:

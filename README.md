@@ -13,6 +13,7 @@ The sidebar has four sections:
 - **GB10** — the home view, labelled dynamically with the detected machine name. GPU and thermal tuning:
   - **Thermal & fans** (read-only): RPM of both ACPI fans, the ACPI thermal zones (SoC, GPU, CPU clusters, uncore) and the BIOS / Embedded Controller versions — exposed since BIOS 5.0; the fans stay driven by the EC
   - **Storage** (read-only): model, technology (NVMe SSD / SSD / HDD) and interface (PCIe generation and lanes), capacity, temperature of each disk, plus mount point, filesystem and free space per partition, and NVMe **SMART health** (wear, spare, media errors, power-on hours, unsafe shutdowns, data read/written) through a host timer
+  - **Unified memory**: one bar splitting the shared CPU/GPU memory into each CUDA process (with its container), other use, reclaimable page cache and free memory, the largest processes, and a **Drop page cache** button applied by the host
   - **Settings**: GPU clock cap, CPU clock cap (X925 cores), persistence mode, swap, `vm.swappiness`, thermal monitor
   - **A switch never lies**: every desired setting is compared against what the machine actually reports, with an explicit per-setting state (`ok`, `pending`, `failed`, `skipped`, `diverged`, `unverified`, `unset`) — some GB10 firmwares silently ignore `nvidia-smi -lgc`, and a UI that just echoed the request back would be lying
   - **Only what you set**: settings the user never touched are not persisted
@@ -155,17 +156,21 @@ sudo install -d -m 755 /etc/gb10-tuning
 sudo install -m 755 host/gb10-tuning/apply.py /usr/local/sbin/gb10-apply.py
 sudo install -m 644 host/gb10-tuning/gb10-tuning.path \
                     host/gb10-tuning/gb10-tuning.service \
-                    host/gb10-tuning/gb10-thermal-monitor.service /etc/systemd/system/
+                    host/gb10-tuning/gb10-thermal-monitor.service \
+                    host/gb10-tuning/gb10-drop-caches.path \
+                    host/gb10-tuning/gb10-drop-caches.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now gb10-tuning.path gb10-tuning.service
+sudo systemctl enable --now gb10-tuning.path gb10-tuning.service gb10-drop-caches.path
 ```
+
+**Drop page cache.** Not a desired state (nothing to replay at boot), so it has its own path: the app drops `/etc/gb10-tuning/drop-caches.request` (a random id, nothing else), `gb10-drop-caches.path` runs `gb10-apply.py --drop-caches`, which deletes the request, runs `sync` then writes `3` to `/proc/sys/vm/drop_caches` and records the memory freed in `drop-caches.result`. At most one drop every 30 seconds. Useful on the GB10 because CUDA does not always reclaim the page cache, so a large model can fail to load while `MemAvailable` looks fine.
 
 `gb10-thermal-monitor.service` points at `thermal-monitor.sh` through an absolute path: systemd does not expand `$HOME`, so adjust that `ExecStart=` line to this machine before installing the unit.
 
 ### Uninstall
 
 ```bash
-sudo systemctl disable --now gb10-tuning.path gb10-tuning.service
+sudo systemctl disable --now gb10-tuning.path gb10-tuning.service gb10-drop-caches.path
 sudo nvidia-smi -rgc
 for f in /sys/devices/system/cpu/cpu*/cpufreq; do cat $f/cpuinfo_max_freq | sudo tee $f/scaling_max_freq >/dev/null; done
 ```
@@ -270,6 +275,7 @@ sudo rm /usr/local/sbin/nvme-smart.py /etc/systemd/system/nvme-smart.service /et
 ```
 ├── backend/
 │   ├── index.js        # REST API, WebSocket exec, GitHub deploy, static serving
+│   ├── memory.js       # Unified memory view + page cache drop request
 │   ├── gb10.js         # GB10 desired/actual state
 │   ├── apps.js         # App registry + the edit pipeline
 │   ├── skills.js       # Shared skills manager
@@ -312,6 +318,8 @@ sudo rm /usr/local/sbin/nvme-smart.py /etc/systemd/system/nvme-smart.service /et
 | PUT | `/api/gb10/state` | Update the desired GB10 state |
 | POST | `/api/gb10/reapply` | Re-trigger the host-side apply |
 | GET | `/api/gb10/thermal` | Fans (RPM, ACPI level), thermal zones, BIOS / EC versions (read-only) |
+| GET | `/api/gb10/memory` | Unified memory: CUDA processes, other use, reclaimable cache, free, largest processes, last page cache drop |
+| POST | `/api/gb10/memory/drop-caches` | Ask the host to drop the page cache (202, 409 if one is pending) |
 | GET | `/api/gb10/storage` | Disks (model, technology, interface, capacity, temperature) and partitions (mount point, filesystem, free space), NVMe SMART health, read-only |
 | GET | `/api/apps` | App registry summary |
 | GET | `/api/apps/:id` | App detail (detection, facts) |

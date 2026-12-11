@@ -146,4 +146,39 @@ os.makedirs(os.path.join(root, "cpufreq"))
 os.makedirs(os.path.join(root, "cpu7"))  # cpu hors ligne : pas de cpufreq
 assert apply.read_cpu_topology(root) == {0: 2808000, 5: 3900000}
 
+# 13. vidage du cache de pages a la demande (faux /proc, faux etat).
+import json
+sd = tempfile.mkdtemp()
+mi = os.path.join(sd, "meminfo")
+open(mi, "w").write("MemTotal: 128000000 kB\nMemFree: 1000 kB\n")
+dp = os.path.join(sd, "drop_caches")
+req = os.path.join(sd, "drop-caches.request")
+res_path = os.path.join(sd, "drop-caches.result")
+assert apply.drop_caches(sd, meminfo_path=mi, drop_path=dp) is None  # aucune demande : rien
+open(req, "w").write(json.dumps({"id": "abc-123", "requestedAt": "x"}))
+r = apply.drop_caches(sd, meminfo_path=mi, drop_path=dp, now=1000.0)
+assert r["status"] == "ok" and r["id"] == "abc-123" and r["freeBeforeBytes"] == 1024000
+assert open(dp).read() == "3\n"
+assert not os.path.exists(req)  # demande consommee
+assert json.load(open(res_path))["id"] == "abc-123"
+# deuxieme demande juste apres un vidage reussi -> skipped, rien d'ecrit
+os.unlink(dp)
+open(req, "w").write(json.dumps({"id": "abc-124"}))
+r = apply.drop_caches(sd, meminfo_path=mi, drop_path=dp, now=1010.0)
+assert r["status"] == "skipped" and not os.path.exists(dp) and not os.path.exists(req)
+# id hostile -> skipped, jamais recopie, demande supprimee quand meme
+open(req, "w").write(json.dumps({"id": "$(reboot)"}))
+r = apply.drop_caches(sd, meminfo_path=mi, drop_path=dp, now=5000.0)
+assert r["status"] == "skipped" and r["id"] is None and not os.path.exists(req)
+open(req, "w").write("pas du json")
+assert apply.drop_caches(sd, meminfo_path=mi, drop_path=dp, now=6000.0)["status"] == "skipped"
+# dry-run : n'ecrit pas drop_caches
+open(req, "w").write(json.dumps({"id": "dry"}))
+r = apply.drop_caches(sd, dry_run=True, meminfo_path=mi, drop_path=dp, now=7000.0)
+assert r["status"] == "ok" and r["dryRun"] and not os.path.exists(dp)
+# drop_caches non inscriptible -> failed
+open(req, "w").write(json.dumps({"id": "ro"}))
+r = apply.drop_caches(sd, meminfo_path=mi, drop_path=os.path.join(sd, "absent", "x"), now=8000.0)
+assert r["status"] == "failed"
+
 print("OK - tous les tests passent")

@@ -6,6 +6,7 @@ import MachineCard from './MachineCard';
 import UpdatesCard from './UpdatesCard';
 import ThermalCard from './ThermalCard';
 import StorageCard from './StorageCard';
+import MemoryCard from './MemoryCard';
 import type { Gb10Desired, Gb10SettingKey, Gb10State, Gb10Status, MachineInfo } from '../types';
 import Insights from './Insights';
 
@@ -289,6 +290,8 @@ export default function Gb10({
           </div>
 
           <ThermalCard />
+
+          <MemoryCard />
 
           <StorageCard />
 

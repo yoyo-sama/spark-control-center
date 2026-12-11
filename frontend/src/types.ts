@@ -488,3 +488,36 @@ export interface StorageInfo {
   disks: StorageDisk[];
   smart: { installed: boolean; tools: string[] };
 }
+
+export interface MemorySegment {
+  kind: 'gpu' | 'other' | 'cache' | 'free';
+  label: string;
+  bytes: number;
+}
+
+export interface MemoryInfo {
+  totalBytes: number;
+  usedBytes: number;
+  availableBytes: number;
+  freeBytes: number;
+  reclaimableBytes: number;
+  cachedBytes: number;
+  shmemBytes: number | null;
+  swapTotalBytes: number | null;
+  swapUsedBytes: number | null;
+  gpuProcesses: { pid: number; name: string; container: string | null; gpuBytes: number }[];
+  segments: MemorySegment[];
+  topProcesses: { pid: number; name: string | null; rssBytes: number }[];
+  dropCaches: {
+    pending: boolean;
+    stuck: boolean;
+    last: {
+      id: string | null;
+      at: string | null;
+      status: string | null;
+      detail: string | null;
+      dryRun: boolean;
+      freedBytes: number | null;
+    } | null;
+  };
+}
