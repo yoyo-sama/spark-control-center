@@ -550,3 +550,17 @@ export interface FirmwareInfo {
   snapshotInstalled: boolean;
   generatedAt: string | null;
 }
+
+export type HistoryField =
+  | 'cpu' | 'mem' | 'swap' | 'gpuUtil' | 'gpuTemp' | 'gpuPower' | 'gpuClock' | 'hotC' | 'netRx' | 'netTx' | 'diskR' | 'diskW';
+
+export interface HistoryInfo {
+  range: '1h' | '6h' | '24h' | '7d';
+  start: number;
+  end: number;
+  step: number;
+  samples: number;
+  oldest: number | null;
+  points: ({ t: number } & Record<string, number | null>)[];
+  summary: Record<HistoryField, { avg: number; max: number } | null>;
+}

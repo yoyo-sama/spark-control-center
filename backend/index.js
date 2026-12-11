@@ -20,6 +20,7 @@ const { router: portsRouter, portBindings } = require('./ports');
 const { router: machineRouter } = require('./machine');
 const { router: healthRouter } = require('./health');
 const { router: firmwareRouter } = require('./firmware');
+const history = require('./history');
 const { router: updatesRouter } = require('./updates');
 
 const app = express();
@@ -479,6 +480,7 @@ app.use('/api/ports', portsRouter);
 app.use('/api/machine', machineRouter);
 app.use('/api/health', healthRouter);
 app.use('/api/firmware', firmwareRouter);
+app.use('/api/history', history.router);
 app.use('/api/updates', updatesRouter);
 
 // JSON 404 for unknown API routes
@@ -635,4 +637,5 @@ server.on('upgrade', async (req, socket, head) => {
 
 server.listen(PORT, () => {
   console.log(`Backend running on port ${PORT}`);
+  history.start(); // one telemetry sample a minute (HISTORY_DIR, HISTORY_DISABLED=1 to turn off)
 });

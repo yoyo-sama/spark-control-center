@@ -680,3 +680,36 @@ Fichiers : `backend/firmware.js` (+ `firmware.test.js`, 3 tests), `index.js`, `r
 1. Réinstaller `dgx-health.py`, `sudo systemctl start dgx-health.service`.
 2. Comparer la carte à `fwupdmgr get-devices` / `fwupdmgr get-updates` et à
    `cat /sys/class/infiniband/*/fw_ver` (le GB10 doit montrer une ConnectX-7).
+
+## 2026-12-11 — Historique de télémétrie sur 7 jours (lot 1 MyDGX, point 6)
+
+Point 6, d'après l'historique SQLite de MyDGX. Choix de Lionel (2026-12-11) : **fichiers JSONL dans un
+volume**, pas de SQLite, l'image reste en Node 20. C'est le premier état écrit par l'app : un volume nommé
+`scc-data` monté sur `/data` (`HISTORY_DIR=/data/history`), qui survit aux rebuilds.
+
+- **Échantillonneur** (`backend/history.js`, démarré après `server.listen`, `HISTORY_DISABLED=1` pour
+  l'arrêter) : une ligne par minute dans `telemetry-AAAA-MM-JJ.jsonl` (jour UTC). CPU (delta de
+  `/proc/stat` sur la minute, pas l'instantané), mémoire et swap (`MemAvailable`), GPU (utilisation,
+  température, puissance, horloge via `nvidia-smi`), zone thermique la plus chaude (`/host/sys/class/thermal`,
+  l'alerte « ~90 °C sans log » du fil NVIDIA), débits réseau (`/proc/1/net/dev` de l'hôte, sans lo, veth,
+  docker, br-, tailscale) et disque (`/proc/diskstats`, disques entiers). Le premier tick ne fait qu'amorcer
+  les compteurs ; un compteur qui recule donne `null`, pas un débit négatif.
+- **Rétention** : à chaque écriture, les fichiers de plus de 7 jours sont supprimés (~10 000 lignes,
+  quelques Mo au plus).
+- **API** `GET /api/history?range=1h|6h|24h|7d&end=<ms>` : fenêtre réduite à 360 seaux au plus, moyenne et
+  max par seau, résumé moyenne / pic sur la fenêtre, `oldest` pour borner la navigation. Une ligne coupée
+  par un arrêt brutal est ignorée.
+- **UI** : carte « History » sous « Unified memory », six graphes (CPU+mémoire, GPU %, puissance,
+  températures, réseau, disque), boutons ← / → et 1 h / 6 h / 24 h / 7 j ; rafraîchie chaque minute en mode
+  direct.
+
+Fichiers : `backend/history.js` (+ `history.test.js`, 5 tests), `index.js`, `docker-compose.yml` (volume
+`scc-data`, `HISTORY_DIR`), `frontend/src/components/HistoryCard.tsx`, `Gb10.tsx`, `types.ts`. Rendu vérifié
+dans Chromium sur 3 jours de données factices.
+
+## ⏳ TEST EN ATTENTE — historique sur le GB10 (posé le 2026-12-11, non joué)
+
+1. `git pull && docker compose up -d --build`, attendre 3 minutes : la carte « History » doit montrer des
+   points ; `docker exec spark-control-center-app-1 ls /data/history`.
+2. Rebuild de nouveau : l'historique doit survivre.
+3. Vérifier que le débit réseau et la zone la plus chaude ont des valeurs plausibles sur le GB10.

@@ -41,7 +41,8 @@ Node/Express qui sert l'API, le WebSocket du terminal et le frontend statique bu
 |---|---|
 | Frontend | React 19, Vite, TypeScript, Tailwind v4, xterm.js, Recharts, Lucide |
 | Backend | Node.js, Express 5, dockerode, ws, SSE |
-| Image | `Dockerfile` multi-stage, base **`node:20-slim`** (aucun usage de `node:sqlite`, vérifié 2026-11-13 : passer à Node 24 n'est pas urgent) |
+| Image | `Dockerfile` multi-stage, base **`node:20-slim`** (aucun usage de `node:sqlite` : l'historique est en JSONL, choix de Lionel du 2026-12-11) |
+| État | Seul état écrit : l'historique de télémétrie, `/data/history/telemetry-AAAA-MM-JJ.jsonl` dans le volume nommé `scc-data` (1 échantillon/min, 7 jours) |
 | Hôte | scripts + unités systemd sous `host/`, installés à la main par Lionel |
 
 Points clés de `docker-compose.yml` : bind **`127.0.0.1:8081:3001`** (pas d'authentification, choix assumé),
@@ -57,6 +58,8 @@ backend/
   gb10.js       /api/gb10 : état désiré/réel, défaut plafond GPU 2100 MHz, statuts de divergence
   cpufreq.js    lecture des gros cœurs X925 (scaling_max_freq / cur_freq via /host/sys)
   firmware.js   GET /api/firmware : cartes ConnectX (sysfs) + appareils fwupd et paquets clés (health.json)
+  history.js    GET /api/history : échantillonneur 1 min (démarré par index.js) → JSONL par jour, purge 7 j,
+                fenêtres 1h/6h/24h/7d réduites à 360 points (moyenne + max)
   health.js     GET /api/health : contrôles de santé (nvidia-smi, module chargé, runtimes Docker + health.json)
   memory.js     GET /api/gb10/memory : mémoire unifiée (meminfo + processus CUDA de nvidia-smi) ;
                 POST /api/gb10/memory/drop-caches : dépose drop-caches.request pour l'hôte
@@ -169,6 +172,9 @@ santé (DGX OS, CUDA, pilote, DKMS, nvidia-container-toolkit, erreurs Xid), (5) 
 (7) journal d'audit, (8) répartition de l'espace disque et redémarrage après refroidissement GPU. Écartés :
 profils multi-modèles, gateway OpenAI, téléchargement de modèles, chat, labo IA, app macOS, installeur SSH.
 
+**Historique de télémétrie** (Lionel, 2026-12-11) : fichiers JSONL par jour dans un volume Docker nommé,
+purgés après 7 jours ; pas de SQLite, l'image reste en Node 20.
+
 **Autres** : pas d'authentification en v1 (bind localhost, pas de CORS, WebSocket filtré sur `Origin`) ;
 conteneur non privilégié ; défaut plafond GPU 2100 MHz, CPU 3000 MHz suggéré.
 
@@ -208,8 +214,8 @@ checkout de `~/Téléchargements`) ; l'essentiel est repris dans le document de 
 - Test manuel du plafond GPU sur le GB10 (voir plus haut). Le fil NVIDIA situe l'optimum Wh/token vers
   1800 MHz.
 - Module Agents : planification pas encore commencée.
-- Suite du lot 1 MyDGX (points 6 à 8, voir § 6). Le point 6 (historique de télémétrie) rend l'app avec
-  état : choix de stockage à faire (SQLite → Node 22+, ou fichier JSON tournant).
+- Suite du lot 1 MyDGX (points 7 et 8, voir § 6) : journal d'audit, répartition de l'espace disque et
+  redémarrage après refroidissement GPU.
 
 ## 9. Tester
 
