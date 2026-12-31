@@ -157,4 +157,16 @@ module.exports = [
     action: null,
     detect: (f) => Array.isArray(f.firmwareUpdates) && f.firmwareUpdates.length > 0,
   },
+  {
+    id: 'cluster-health',
+    // Fed by cluster.js: peer reachability, ConnectX link, version and setting differences.
+    severity: (f) => (f.cluster.some((c) => c.status === 'critical') ? 'high' : 'medium'),
+    target: 'host',
+    title: 'Cluster needs attention',
+    why: (f) =>
+      f.cluster.map((c) => `${c.label}: ${c.value}${c.detail ? `. ${c.detail}` : '.'}`).join(' ') +
+      ' Details in the Cluster page.',
+    action: null,
+    detect: (f) => Array.isArray(f.cluster) && f.cluster.length > 0,
+  },
 ];

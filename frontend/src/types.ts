@@ -97,7 +97,7 @@ export interface ContainerHistoryPoint {
   [key: string]: number | string;
 }
 
-export type View = 'gb10' | 'dashboard' | 'container-detail' | 'dgx' | 'apps';
+export type View = 'gb10' | 'cluster' | 'dashboard' | 'container-detail' | 'dgx' | 'apps';
 
 export type Gb10SettingKey =
   | 'gpuClockLimitMhz'
@@ -608,4 +608,41 @@ export interface RebootStatus {
     dryRun: boolean;
     gpu: { util: number | null; tempC: number | null; powerW: number | null } | null;
   } | null;
+}
+
+export interface ClusterStatus {
+  hostname: string | null;
+  metrics: Record<'cpuPercent' | 'memTotalBytes' | 'memUsedBytes' | 'gpuPercent' | 'gpuTempC' | 'gpuPowerW' | 'uptimeSeconds', number | null>;
+  ports: {
+    port: string;
+    up: boolean;
+    interfaces: {
+      name: string;
+      rdmaDevice: string | null;
+      up: boolean;
+      speedMbps: number | null;
+      mtu: number | null;
+      addresses: string[];
+      rdmaActive: boolean;
+      rates: Record<'ethRx' | 'ethTx' | 'rdmaRx' | 'rdmaTx', number | null>;
+    }[];
+  }[];
+  workloads: { engine: string; model: string | null; nodes: number | null; rank: number | null; role: string | null; container: string | null }[];
+  problems: { label: string; status: 'warning' | 'critical'; value: string }[];
+}
+
+export interface ClusterNode {
+  address: string;
+  ok: boolean;
+  error: string | null;
+  status: ClusterStatus | null;
+}
+
+export interface ClusterInfo {
+  configured: boolean;
+  linkDetected: boolean;
+  problems: string[];
+  nodes: ClusterNode[];
+  checks: Omit<HealthCheck, 'group'>[];
+  spanning: { engine: string; model: string | null; nodes: number | null; members: { host: string; role: string | null; container: string | null }[] }[];
 }

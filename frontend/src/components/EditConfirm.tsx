@@ -71,7 +71,7 @@ export default function EditConfirm({ appId, applyUrl, preview, onClose, onAppli
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" role="dialog" aria-modal="true">
       <div className="bg-elevated border border-line rounded-xl shadow-2xl w-full max-w-2xl mx-4 p-6 max-h-[85vh] overflow-y-auto">
-        <h2 className="text-base font-semibold tracking-tight mb-1">Confirm change</h2>
+        <h2 className="text-[16px] leading-6 font-semibold tracking-tight mb-1">Confirm change</h2>
         <p className="text-sm text-muted mb-4">{preview.summary}</p>
 
         <div className="rounded-lg border border-line font-mono text-xs overflow-x-auto mb-4">

@@ -72,7 +72,7 @@ export default function DeployModal({ onDeploy, onClose, loading }: Props) {
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Deploy from GitHub">
       <div className="bg-elevated border border-line rounded-xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto mx-4">
         <div className="px-6 h-16 border-b border-line flex justify-between items-center sticky top-0 bg-elevated z-10">
-          <h2 className="text-base font-semibold tracking-tight">Deploy from GitHub</h2>
+          <h2 className="text-[16px] leading-6 font-semibold tracking-tight">Deploy from GitHub</h2>
           <button
             onClick={onClose}
             aria-label="Close"

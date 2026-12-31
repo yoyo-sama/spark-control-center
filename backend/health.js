@@ -155,6 +155,7 @@ function buildChecks({ kernel, osPretty, dgx, smi, moduleVersion, runtimes, snap
   }));
 
   return {
+    driver: smi.ok ? smi.driver : null,
     checks,
     snapshot: {
       installed: snapshot !== null,

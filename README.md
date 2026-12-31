@@ -8,7 +8,7 @@ Spark Control Center is a web control portal for a DGX Spark workstation (GB10 c
 
 ## Features
 
-The sidebar has four sections:
+The sidebar has four sections, five on a clustered machine:
 
 - **GB10** — the home view, labelled dynamically with the detected machine name. GPU and thermal tuning:
   - **Platform health** (read-only): OS and DGX build, kernel, NVIDIA driver (and whether the loaded module matches it), CUDA, Docker's nvidia runtime, Xid errors of the last 7 days, DKMS modules, reboot required, failed services, half-installed packages; also raised in Insights
@@ -38,6 +38,7 @@ The sidebar has four sections:
   - **Interactive terminal**: in-browser shell (xterm.js + WebSocket) in any running container, with automatic bash/sh detection and resizing
   - **GitHub deploy**: clone → build → run a repository straight from the UI, with live logs (SSE), timeout and automatic cleanup
   - **Actions**: start / stop / restart / delete with confirmation
+- **Cluster** (read-only, shown when a ConnectX cable is connected or the app is paired) — both GB10s side by side: GPU, memory, CPU, inference engines and health alerts of each machine; the **ConnectX link** (addresses, negotiated speed, MTU, RDMA and TCP/IP traffic); **models split** across the machines (vLLM, SGLang, Ray, llama.cpp RPC, torchrun); **consistency** (DGX OS, kernel, driver, ConnectX firmware, MTU, caps), also reported in the Insights
 - **DGX Dashboard** — the machine's own NVIDIA dashboard, embedded
 
 Outside that navigation:
@@ -308,11 +309,43 @@ sudo systemctl disable --now nvme-smart.timer
 sudo rm /usr/local/sbin/nvme-smart.py /etc/systemd/system/nvme-smart.service /etc/systemd/system/nvme-smart.timer
 ```
 
+## Cluster
+
+### The principle
+
+Two GB10s connected through their ConnectX port (NVIDIA's [Connect Two Sparks](https://build.nvidia.com/spark/connect-two-sparks) guide). Each machine keeps its own app on `127.0.0.1`. A second container, the **relay** (`peer`), is the only part the other machine can reach: it listens on the cable's address only, requires a shared token and answers a single request, the machine's read-only status. It has no `docker.sock`, no mount and no privilege. Neither machine can act on the other.
+
+The token travels over plain HTTP: use it on the direct cable between the two machines, not on a shared network.
+
+### Install
+
+Read each machine's ConnectX address (`ip -br addr`, `enp1s0f…` interfaces), create one token (`openssl rand -hex 32`), then on **each** machine add to the `.env` file next to `docker-compose.yml`:
+
+```bash
+COMPOSE_PROFILES=cluster
+CLUSTER_BIND=10.100.0.2      # address of THIS machine
+CLUSTER_PEERS=10.100.0.1     # address of the OTHER machine
+CLUSTER_TOKEN=…              # the same token on both sides
+```
+
+```bash
+chmod 600 .env
+docker compose up -d --build
+```
+
+The two addresses are swapped on the second machine. The relay listens on port 8082; `docker compose logs peer` tells whether it is still waiting for the cable's address.
+
+### Uninstall
+
+`docker compose rm -sf peer`, remove these lines from `.env`, then `docker compose up -d`.
+
 ## Structure
 
 ```
 ├── backend/
 │   ├── index.js        # REST API, WebSocket exec, GitHub deploy, static serving
+│   ├── cluster.js      # Cluster view (this machine + its peer), with clusterlink.js and workloads.js
+│   ├── peer.js         # Cluster relay (separate container, the only part the peer can reach)
 │   ├── firmware.js     # Firmware (fwupd, ConnectX) and installed versions
 │   ├── history.js      # Telemetry history (1-min sampler, JSONL per day, 7 days)
 │   ├── audit.js        # Activity log (middleware on every changing request)
@@ -380,6 +413,8 @@ sudo rm /usr/local/sbin/nvme-smart.py /etc/systemd/system/nvme-smart.service /et
 | GET | `/api/firmware` | Firmware (fwupd devices and pending updates, ConnectX adapters) and installed versions of key packages |
 | GET | `/api/history?range=1h\|6h\|24h\|7d&end=<ms>` | Telemetry history of the window, downsampled to at most 360 points (average and max each) |
 | GET | `/api/audit?limit=200` | Activity log, newest first |
+| GET | `/api/cluster` | Both machines, the link, split models and differences |
+| GET | `/api/cluster/node` | This machine's own status (what the relay passes on) |
 | GET | `/api/machine` | Machine identity |
 | GET | `/api/updates` | System updates (apt) |
 | WS | `/api/exec/:id` | Interactive terminal |
@@ -405,4 +440,4 @@ python3 host/gb10-tuning/test_apply.py # root-side apply script
 
 ## Security note
 
-The application has **no authentication** and the terminal grants a shell inside containers. The app binds to `127.0.0.1` only, cross-origin requests are refused (no CORS header is sent), and WebSocket upgrades whose `Origin` does not match the server's own host are rejected — a browser applies no CORS to WebSockets, so any page the user visited could otherwise have opened a shell in a container. None of this is authentication: intended for a local network or trusted environment; put it behind an authenticating proxy if it must leave the machine.
+The application has **no authentication** and the terminal grants a shell inside containers. The app binds to `127.0.0.1` only (the optional cluster relay exposes nothing but a token-protected read-only status), cross-origin requests are refused (no CORS header is sent), and WebSocket upgrades whose `Origin` does not match the server's own host are rejected — a browser applies no CORS to WebSockets, so any page the user visited could otherwise have opened a shell in a container. None of this is authentication: intended for a local network or trusted environment; put it behind an authenticating proxy if it must leave the machine.

@@ -8,7 +8,7 @@ Spark Control Center est un portail web de contrôle pour une station DGX Spark 
 
 ## Fonctionnalités
 
-La barre latérale comporte quatre sections :
+La barre latérale comporte quatre sections, cinq sur une machine en cluster :
 
 - **GB10** — la vue d'accueil, étiquetée dynamiquement avec le nom de la machine détectée. Réglage GPU et thermique :
   - **Santé de la plateforme** (lecture seule) : OS et build DGX, noyau, pilote NVIDIA (et concordance du module chargé), CUDA, runtime Docker `nvidia`, erreurs Xid des 7 derniers jours, modules DKMS, redémarrage requis, services en échec, paquets à moitié installés ; aussi remonté dans les Insights
@@ -38,6 +38,7 @@ La barre latérale comporte quatre sections :
   - **Terminal interactif** : shell in-browser (xterm.js + WebSocket) dans n'importe quel conteneur actif, avec détection automatique bash/sh et redimensionnement
   - **Déploiement GitHub** : clone → build → run d'un dépôt directement depuis l'UI, avec logs en direct (SSE), timeout et nettoyage automatique
   - **Actions** : start / stop / restart / delete avec confirmation
+- **Cluster** (lecture seule, affichée si un câble ConnectX est branché ou si l'app est jumelée) — les deux GB10 côte à côte : GPU, mémoire, CPU, moteurs d'inférence et alertes de santé de chaque machine ; le **lien ConnectX** (adresses, vitesse négociée, MTU, trafic RDMA et TCP/IP) ; les **modèles répartis** sur les deux machines (vLLM, SGLang, Ray, llama.cpp RPC, torchrun) ; la **cohérence** (DGX OS, noyau, pilote, firmware ConnectX, MTU, plafonds), aussi remontée dans les Insights
 - **DGX Dashboard** — le propre dashboard NVIDIA de la machine, embarqué
 
 En dehors de cette navigation :
@@ -308,11 +309,43 @@ sudo systemctl disable --now nvme-smart.timer
 sudo rm /usr/local/sbin/nvme-smart.py /etc/systemd/system/nvme-smart.service /etc/systemd/system/nvme-smart.timer
 ```
 
+## Cluster
+
+### Le principe
+
+Deux GB10 reliés par leur port ConnectX (guide NVIDIA [Connect Two Sparks](https://build.nvidia.com/spark/connect-two-sparks)). Chaque machine garde sa propre app sur `127.0.0.1`. Un second conteneur, le **relais** (`peer`), est le seul point que l'autre machine peut joindre : il écoute sur l'adresse du câble uniquement, exige un jeton partagé et ne répond qu'à une requête, l'état de la machine en lecture seule. Il n'a ni `docker.sock`, ni montage, ni privilège. Aucune machine ne peut agir sur l'autre.
+
+Le jeton circule en HTTP simple : à utiliser sur le câble direct entre les deux machines, pas sur un réseau partagé.
+
+### Installation
+
+Relever l'adresse ConnectX de chaque machine (`ip -br addr`, interfaces `enp1s0f…`), créer un jeton une seule fois (`openssl rand -hex 32`), puis sur **chaque** machine ajouter au fichier `.env`, à côté de `docker-compose.yml` :
+
+```bash
+COMPOSE_PROFILES=cluster
+CLUSTER_BIND=10.100.0.2      # adresse de CETTE machine
+CLUSTER_PEERS=10.100.0.1     # adresse de l'AUTRE machine
+CLUSTER_TOKEN=…              # le même jeton des deux côtés
+```
+
+```bash
+chmod 600 .env
+docker compose up -d --build
+```
+
+Les deux adresses sont inversées sur la seconde machine. Le relais écoute sur le port 8082 ; `docker compose logs peer` dit s'il attend encore l'adresse du câble.
+
+### Désinstallation
+
+`docker compose rm -sf peer`, retirer ces lignes de `.env`, puis `docker compose up -d`.
+
 ## Structure
 
 ```
 ├── backend/
 │   ├── index.js        # API REST, WebSocket exec, déploiement GitHub, fichiers statiques
+│   ├── cluster.js      # Vue cluster (cette machine + l'autre), avec clusterlink.js et workloads.js
+│   ├── peer.js         # Relais de cluster (conteneur séparé, seul point joignable par l'autre machine)
 │   ├── firmware.js     # Firmware (fwupd, ConnectX) et versions installées
 │   ├── history.js      # Historique de télémétrie (échantillon par minute, JSONL par jour, 7 jours)
 │   ├── audit.js        # Journal d'activité (middleware sur chaque requête qui modifie)
@@ -380,6 +413,8 @@ sudo rm /usr/local/sbin/nvme-smart.py /etc/systemd/system/nvme-smart.service /et
 | GET | `/api/firmware` | Firmware (appareils fwupd et mises à jour disponibles, cartes ConnectX) et versions installées des paquets clés |
 | GET | `/api/history?range=1h\|6h\|24h\|7d&end=<ms>` | Historique de télémétrie de la fenêtre, réduit à 360 points au plus (moyenne et max chacun) |
 | GET | `/api/audit?limit=200` | Journal d'activité, du plus récent au plus ancien |
+| GET | `/api/cluster` | Les deux machines, le lien, les modèles répartis et les écarts |
+| GET | `/api/cluster/node` | État de cette machine seule (ce que le relais transmet) |
 | GET | `/api/machine` | Identité machine |
 | GET | `/api/updates` | Mises à jour système (apt) |
 | WS | `/api/exec/:id` | Terminal interactif |
@@ -405,4 +440,4 @@ python3 host/gb10-tuning/test_apply.py # script d'apply côté hôte
 
 ## Note sécurité
 
-L'application n'a **pas d'authentification** et le terminal donne un shell dans les conteneurs. L'app se lie uniquement à `127.0.0.1`, les requêtes cross-origin sont refusées (aucun en-tête CORS n'est envoyé), et les upgrades WebSocket dont l'`Origin` ne correspond pas à l'hôte du serveur sont rejetées — un navigateur n'applique pas de CORS aux WebSockets, donc n'importe quelle page visitée aurait sinon pu ouvrir un shell dans un conteneur. Rien de tout cela n'est de l'authentification : à réserver à un réseau local ou un environnement de confiance ; placez-la derrière un proxy avec authentification si elle doit sortir de la machine.
+L'application n'a **pas d'authentification** et le terminal donne un shell dans les conteneurs. L'app se lie uniquement à `127.0.0.1` (le relais de cluster, optionnel, n'expose qu'un état en lecture seule protégé par jeton), les requêtes cross-origin sont refusées (aucun en-tête CORS n'est envoyé), et les upgrades WebSocket dont l'`Origin` ne correspond pas à l'hôte du serveur sont rejetées — un navigateur n'applique pas de CORS aux WebSockets, donc n'importe quelle page visitée aurait sinon pu ouvrir un shell dans un conteneur. Rien de tout cela n'est de l'authentification : à réserver à un réseau local ou un environnement de confiance ; placez-la derrière un proxy avec authentification si elle doit sortir de la machine.
