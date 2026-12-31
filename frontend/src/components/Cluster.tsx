@@ -39,7 +39,7 @@ function Meter({ label, percent, text }: { label: string; percent: number | null
 }
 
 function workloadLabel(w: ClusterStatus['workloads'][number]): string {
-  return [w.engine, w.model].filter(Boolean).join(' · ');
+  return [w.engine, w.name ?? w.model].filter(Boolean).join(' · ');
 }
 
 function NodeCard({ node, local }: { node: ClusterNode; local: boolean }) {
@@ -160,7 +160,7 @@ function SpanningCard({ info }: { info: ClusterInfo }) {
       ) : (
         info.spanning.map((g) => (
           <div key={`${g.engine}-${g.model}`} className="py-1.5">
-            <p className="text-sm font-medium break-words">{g.model ?? g.engine}</p>
+            <p className="text-sm font-medium break-words">{g.name ?? g.model ?? g.engine}</p>
             <p className="text-xs text-muted">
               {g.model && `${g.engine}, `}
               {g.nodes !== null && `set up for ${g.nodes} machines, `}

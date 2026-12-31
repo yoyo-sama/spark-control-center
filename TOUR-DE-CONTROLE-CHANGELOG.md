@@ -801,7 +801,15 @@ Vérifié avec deux apps et deux relais simulés sur un même poste, aux valeurs
 à 0) : page, non-appairage, voisine coupée, jeton refusé, adresse absente au démarrage. Non vérifié : les
 conteneurs eux-mêmes et le trafic RDMA réel.
 
-## ⏳ TEST EN ATTENTE — cluster (posé le 2026-12-31, non joué)
+**Essai réel le 2026-12-31** (choix de Lionel : essayer avant de fusionner), branche installée sur les deux
+GB10 : chaque machine voit l'autre, 10 contrôles sur 10 ok, relais lié à l'adresse du câble seulement, 401 sans
+jeton, voisine arrêtée signalée puis retrouvée en quelques secondes. Deux défauts corrigés ensuite :
+
+- « nvidia runtime missing » à tort sur les deux machines : ces GB10 donnent le GPU aux conteneurs par CDI, sans
+  runtime `nvidia`. `health.js` accepte maintenant le runtime, un périphérique CDI, ou le GPU vu depuis l'app.
+- Modèle affiché « model » (chemin `/model` du conteneur) : `--served-model-name` / `--alias` est préféré.
+
+## ⏳ TEST EN ATTENTE — cluster, le reste (posé le 2026-12-31 ; points 1 à 3 joués, 4 et 5 non joués)
 
 1. Sur les deux machines : `git pull`, `.env` (README, « Cluster »), `docker compose up -d --build`.
 2. Page Cluster : les deux machines présentes, lien à 200 Gb/s sur les deux interfaces, aucun écart inattendu.

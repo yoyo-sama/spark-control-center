@@ -43,9 +43,18 @@ function modelName(v) {
 
 const base = (a) => (a || '').split('/').pop();
 
-// Pure. args -> { engine, model, nodes, rank, role } or null. A GB10 has one GPU, so a
+// The name clients call the model by: a containerised model often lives at a bare "/model".
+const servedName = (args) => modelName(flag(args, '--served-model-name', '--alias'));
+
+// Pure. args -> { engine, model, name?, nodes, rank, role } or null. A GB10 has one GPU, so a
 // parallel size of 2 means two machines.
 function identify(args) {
+  const w = detect(args);
+  const name = w && w.model !== null ? servedName(args) : null;
+  return name && name !== w.model ? { ...w, name } : w;
+}
+
+function detect(args) {
   if (!args.length) return null;
   const head = args.slice(0, 4).map(base);
   const nodes = count(flag(args, '--nnodes', '--num-nodes', '--num_nodes'));

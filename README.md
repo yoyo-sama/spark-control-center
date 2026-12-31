@@ -11,7 +11,7 @@ Spark Control Center is a web control portal for a DGX Spark workstation (GB10 c
 The sidebar has four sections, five on a clustered machine:
 
 - **GB10** — the home view, labelled dynamically with the detected machine name. GPU and thermal tuning:
-  - **Platform health** (read-only): OS and DGX build, kernel, NVIDIA driver (and whether the loaded module matches it), CUDA, Docker's nvidia runtime, Xid errors of the last 7 days, DKMS modules, reboot required, failed services, half-installed packages; also raised in Insights
+  - **Platform health** (read-only): OS and DGX build, kernel, NVIDIA driver (and whether the loaded module matches it), CUDA, container GPU access (nvidia runtime or CDI), Xid errors of the last 7 days, DKMS modules, reboot required, failed services, half-installed packages; also raised in Insights
   - **Firmware** (read-only): firmware versions known to fwupd with pending updates, ConnectX adapters (model, firmware, PSID, ports) read from sysfs, and the installed versions of the key platform packages (kernel, NVIDIA driver, CUDA, Docker, toolkit, DGX packages)
   - **History**: one telemetry sample a minute kept 7 days (CPU, memory, GPU utilization / power / temperature, hottest thermal zone, network, disk I/O), 1 h / 6 h / 24 h / 7 d windows with backward navigation, average and peak per window
   - **Activity log**: every change made through the console (GB10 settings, cache drops, container actions, deploys, config / port / skill edits) with its outcome, time and client; only allow-listed details are kept (desired values, deploy repo without credentials, backup paths), never tokens or file contents
@@ -259,7 +259,7 @@ Driver, CUDA, kernel and Docker runtimes are read by the app itself. The rest ne
 
 Once an hour, the same script also measures with `du -sx` what takes the root filesystem: `/var/lib/docker`, the known model folders (`~/.cache/huggingface`, `~/.ollama`, `~/comfyui-spark/models`, `~/.cache/torch`, `~/.lmstudio/models`, `/usr/share/ollama/.ollama`, `/var/lib/ollama`) and each `/home/<user>` without its models; the rest of the used space is "system and everything else". The service runs with `Nice=19` and `IOSchedulingClass=idle` so it does not slow down a running inference.
 
-- **Critical**: `nvidia-smi` fails (e.g. driver/library version mismatch), or a hardware/firmware Xid (48, 63, 64, 74, 79, 92, 94, 95, 119, 120). **Warning**: loaded nvidia module older than the driver packages (reboot), missing `nvidia` Docker runtime, application Xid (13, 31, 43…), DKMS module not installed, reboot required, failed services, half-installed packages.
+- **Critical**: `nvidia-smi` fails (e.g. driver/library version mismatch), or a hardware/firmware Xid (48, 63, 64, 74, 79, 92, 94, 95, 119, 120). **Warning**: loaded nvidia module older than the driver packages (reboot), no GPU access for containers (neither `nvidia` runtime nor CDI), application Xid (13, 31, 43…), DKMS module not installed, reboot required, failed services, half-installed packages.
 - Without the timer, those lines show as unknown; the rest still works.
 
 Idea taken from [MyDGX](https://github.com/yadox666/MyDGX) (MIT license), reimplemented.

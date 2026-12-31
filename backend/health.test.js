@@ -21,7 +21,7 @@ const BASE = {
   dgx: { DGX_PRETTY_NAME: 'NVIDIA DGX Spark', DGX_SWBUILD_VERSION: '7.2.3', DGX_OTA_VERSION: '2610' },
   smi: { ok: true, driver: '580.95.05', cuda: '13.0' },
   moduleVersion: '580.95.05',
-  runtimes: ['io.containerd.runc.v2', 'nvidia', 'runc'],
+  runtimes: { names: ['io.containerd.runc.v2', 'nvidia', 'runc'], cdi: false },
   snapshot: SNAP,
   now: NOW,
 };
@@ -49,8 +49,14 @@ test('loaded module older than the driver packages asks for a reboot', () => {
   assert.match(c.detail, /reboot/);
 });
 
-test('missing nvidia runtime is a warning with the fix', () => {
-  const c = byId(buildChecks({ ...BASE, runtimes: ['runc'] }), 'container-runtime');
+test('GPU access through CDI, or seen from this container, needs no nvidia runtime', () => {
+  const get = (o) => byId(buildChecks({ ...BASE, ...o }), 'container-runtime');
+  assert.deepStrictEqual([get({ runtimes: { names: ['runc'], cdi: true } }).status, get({ runtimes: { names: ['runc'], cdi: true } }).value], ['ok', 'CDI · toolkit 1.17.8']);
+  assert.strictEqual(get({ runtimes: { names: ['runc'], cdi: false }, gpuInContainer: true }).status, 'ok');
+});
+
+test('no GPU access for containers is a warning with the fix', () => {
+  const c = byId(buildChecks({ ...BASE, runtimes: { names: ['runc'], cdi: false } }), 'container-runtime');
   assert.strictEqual(c.status, 'warning');
   assert.match(c.detail, /nvidia-ctk runtime configure/);
 });

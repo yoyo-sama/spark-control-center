@@ -627,7 +627,7 @@ export interface ClusterStatus {
       rates: Record<'ethRx' | 'ethTx' | 'rdmaRx' | 'rdmaTx', number | null>;
     }[];
   }[];
-  workloads: { engine: string; model: string | null; nodes: number | null; rank: number | null; role: string | null; container: string | null }[];
+  workloads: { engine: string; model: string | null; name?: string | null; nodes: number | null; rank: number | null; role: string | null; container: string | null }[];
   problems: { label: string; status: 'warning' | 'critical'; value: string }[];
 }
 
@@ -644,5 +644,5 @@ export interface ClusterInfo {
   problems: string[];
   nodes: ClusterNode[];
   checks: Omit<HealthCheck, 'group'>[];
-  spanning: { engine: string; model: string | null; nodes: number | null; members: { host: string; role: string | null; container: string | null }[] }[];
+  spanning: { engine: string; model: string | null; name: string | null; nodes: number | null; members: { host: string; role: string | null; container: string | null }[] }[];
 }

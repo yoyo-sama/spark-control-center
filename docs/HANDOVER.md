@@ -172,6 +172,7 @@ relais réessaie toutes les 10 s. Les lignes de commande des moteurs ne sortent 
   négociés, MTU 1500, RoCE actif, firmware 28.50.1002, SSH sans mot de passe entre elles. Même DGX OS (OTA
   7.6.0), noyau 7.0.0-1028-nvidia, pilote 580.196.11. Aucun modèle réparti ce jour-là : SGLang (`--tp-size=1`)
   sur `gb10-demo` seule. Alias SSH NVIDIA Sync depuis le PC W11 : `gb10` et `gb10-demo`, utilisateur `spark`.
+- Ces deux GB10 donnent le GPU aux conteneurs par **CDI** : pas de runtime Docker `nvidia`, et c'est normal.
 - Une prise QSFP = deux interfaces (`enp1s0fX`, `enP2p1s0fX`), chacune derrière un PCIe Gen5 x4 : les deux
   doivent avoir une adresse, leurs 200 Gb/s ne s'additionnent pas. Le trafic RDMA n'apparaît que dans
   `infiniband/*/ports/1/counters`, le TCP/IP que dans `net/*/statistics`.
@@ -212,7 +213,7 @@ conteneur non privilégié ; défaut plafond GPU 2100 MHz, CPU 3000 MHz suggér�
 
 | PR | Branche | État |
 |---|---|---|
-| #16 Cluster de deux GB10 | `claude/project-thread-nyr932` | Ouverte. Page « Cluster », relais `peer`, règle `cluster-health`. Après merge : `.env` + rebuild sur les deux machines, test « ⏳ cluster » du changelog. Au 2026-12-31, `promaxgb10-95c7` est resté à la PR #8 et `gb10-demo` à la PR #15. |
+| #16 Cluster de deux GB10 | `claude/project-thread-nyr932` | Ouverte. Page « Cluster », relais `peer`, règle `cluster-health`. Installée depuis la branche sur les deux GB10 le 2026-12-31 (`.env` en place), essai concluant. Après merge : `git switch main && git pull && docker compose up -d --build` sur les deux. Reste à voir : un vrai modèle réparti et le trafic RDMA. |
 | #15 Espace disque + redémarrage | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`6d53e02`). Lot 1 MyDGX, point 8 (dernier). Répartition du disque racine dans la carte Storage (`du` horaire dans `dgx-health.py`) + carte « Reboot » (`apply.py --reboot`, unités `gb10-reboot.*`). Après merge : réinstaller `dgx-health.py`/`.service` et `apply.py`, installer les unités, jouer le test « ⏳ espace disque et redémarrage ». |
 | #14 Journal d'activité | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`945def5`). Lot 1 MyDGX, point 7. Middleware d'audit + carte « Activity log » en bas de la page GB10. Rebuild seul, aucun fichier hôte. |
 | #13 Firmware + historique | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`d149415`). Lot 1 MyDGX, points 5 et 6 (historique de télémétrie JSONL, volume `scc-data`, ajouté à la même PR). Carte « Firmware » (fwupd + mises à jour en attente, ConnectX via sysfs, versions installées repliables) + `GET /api/firmware` + règle `firmware-update-pending`. `dgx-health.py` étendu : le réinstaller après merge. |

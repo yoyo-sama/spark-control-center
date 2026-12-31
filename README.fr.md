@@ -11,7 +11,7 @@ Spark Control Center est un portail web de contrôle pour une station DGX Spark 
 La barre latérale comporte quatre sections, cinq sur une machine en cluster :
 
 - **GB10** — la vue d'accueil, étiquetée dynamiquement avec le nom de la machine détectée. Réglage GPU et thermique :
-  - **Santé de la plateforme** (lecture seule) : OS et build DGX, noyau, pilote NVIDIA (et concordance du module chargé), CUDA, runtime Docker `nvidia`, erreurs Xid des 7 derniers jours, modules DKMS, redémarrage requis, services en échec, paquets à moitié installés ; aussi remonté dans les Insights
+  - **Santé de la plateforme** (lecture seule) : OS et build DGX, noyau, pilote NVIDIA (et concordance du module chargé), CUDA, accès GPU des conteneurs (runtime `nvidia` ou CDI), erreurs Xid des 7 derniers jours, modules DKMS, redémarrage requis, services en échec, paquets à moitié installés ; aussi remonté dans les Insights
   - **Firmware** (lecture seule) : versions des firmwares connus de fwupd et mises à jour disponibles, cartes ConnectX (modèle, firmware, PSID, ports) lues dans sysfs, et versions installées des paquets clés (noyau, pilote NVIDIA, CUDA, Docker, toolkit, paquets DGX)
   - **Historique** : un échantillon de télémétrie par minute conservé 7 jours (CPU, mémoire, utilisation / puissance / température GPU, zone thermique la plus chaude, réseau, disque), fenêtres 1 h / 6 h / 24 h / 7 j avec navigation vers le passé, moyenne et pic par fenêtre
   - **Journal d'activité** : chaque modification faite depuis la console (réglages GB10, vidages du cache, actions sur les conteneurs, déploiements, éditions de config / port / skill) avec son résultat, l'heure et le client ; seuls des détails sûrs sont gardés (valeurs désirées, dépôt déployé sans identifiants, chemins de sauvegarde), jamais de jeton ni de contenu de fichier
@@ -259,7 +259,7 @@ Pilote, CUDA, noyau et runtimes Docker sont lus par l'app elle-même. Le reste d
 
 Une fois par heure, le même script mesure aussi avec `du -sx` ce qui occupe le système de fichiers racine : `/var/lib/docker`, les dossiers de modèles connus (`~/.cache/huggingface`, `~/.ollama`, `~/comfyui-spark/models`, `~/.cache/torch`, `~/.lmstudio/models`, `/usr/share/ollama/.ollama`, `/var/lib/ollama`) et chaque `/home/<user>` hors modèles ; le reste du disque utilisé est « système et le reste ». Le service tourne en `Nice=19` et `IOSchedulingClass=idle` pour ne pas gêner une inférence en cours.
 
-- **Critique** : `nvidia-smi` échoue (par exemple « Driver/library version mismatch »), ou Xid matériel/firmware (48, 63, 64, 74, 79, 92, 94, 95, 119, 120). **Avertissement** : module nvidia chargé plus ancien que les paquets du pilote (redémarrer), runtime Docker `nvidia` absent, Xid applicatif (13, 31, 43…), module DKMS non installé, redémarrage requis, services en échec, paquets à moitié installés.
+- **Critique** : `nvidia-smi` échoue (par exemple « Driver/library version mismatch »), ou Xid matériel/firmware (48, 63, 64, 74, 79, 92, 94, 95, 119, 120). **Avertissement** : module nvidia chargé plus ancien que les paquets du pilote (redémarrer), aucun accès GPU pour les conteneurs (ni runtime `nvidia`, ni CDI), Xid applicatif (13, 31, 43…), module DKMS non installé, redémarrage requis, services en échec, paquets à moitié installés.
 - Sans le timer, ces lignes apparaissent « inconnu » ; le reste fonctionne.
 
 Idée reprise de [MyDGX](https://github.com/yadox666/MyDGX) (licence MIT), réimplémentée.

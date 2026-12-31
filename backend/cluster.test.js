@@ -72,6 +72,7 @@ test('distributed engines are recognised', () => {
   assert.strictEqual(id('python -m vllm.entrypoints.openai.api_server --model=/models/abc/').model, 'abc');
   assert.strictEqual(id('python3 -m sglang.launch_server --model-path a/b --nnodes 2 --node-rank 0').role, 'head');
   assert.strictEqual(id('python3 -m sglang.launch_server --model-path a/b --tp-size=1').role, null); // gb10-demo, 2026-12-31
+  assert.strictEqual(id('python3 -m sglang.launch_server --model-path /model --served-model-name qwen4-35b-uncensored').name, 'qwen4-35b-uncensored');
   assert.strictEqual(id('/opt/llama-server -m /m/x.gguf --rpc 192.168.100.11:50052').nodes, 2);
   assert.strictEqual(id('/opt/rpc-server --host 0.0.0.0').role, 'worker');
   assert.strictEqual(id('/ray/core/raylet --node_ip=1.2.3.4').engine, 'Ray');
@@ -178,5 +179,8 @@ test('a model split over both machines is one line with both members', () => {
   const w = (role) => [{ engine: 'vLLM', model: 'Qwen/Q3', nodes: 2, role, container: 'vllm' }];
   const s = spanning([node('a', { workloads: w('head') }), node('b', { workloads: [...w('worker'), { engine: 'vLLM', model: 'solo', nodes: 1 }] })]);
   assert.strictEqual(s.length, 1);
+  const named = (name) => [{ engine: 'SGLang', model: 'model', name, nodes: 2, role: name ? 'head' : 'worker' }];
+  const t = spanning([node('a', { workloads: named('qwen') }), node('b', { workloads: named(null) })]);
+  assert.deepStrictEqual([t.length, t[0].name, t[0].members.length], [1, 'qwen', 2]);
   assert.deepStrictEqual(s[0].members.map((m) => `${m.host}:${m.role}`), ['a:head', 'b:worker']);
 });

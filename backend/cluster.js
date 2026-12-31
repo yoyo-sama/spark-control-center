@@ -142,6 +142,7 @@ function normalize(raw) {
     workloads: arr(r.workloads, 50).map((w) => ({
       engine: str(w.engine, 40) || '?',
       model: str(w.model, 200),
+      name: str(w.name, 200),
       nodes: num(w.nodes),
       rank: num(w.rank),
       role: ['head', 'worker', 'node'].includes(w.role) ? w.role : null,
@@ -259,10 +260,12 @@ function spanning(nodes) {
     for (const w of n.status.workloads) {
       const engine = w.engine.replace(/ RPC$/, ''); // llama.cpp head and its rpc-server
       if (!(w.nodes > 1) && !w.role) continue;
+      // Grouped by model path: only the head may carry the served name.
       // Workers without a model name (Ray, rpc-server) are listed under their engine.
       const key = `${engine}|${w.model || ''}`;
       if (!groups.has(key)) groups.set(key, { engine, model: w.model, nodes: null, members: [] });
       const g = groups.get(key);
+      g.name = g.name || w.name || null;
       g.nodes = Math.max(g.nodes || 0, w.nodes || 0) || null;
       g.members.push({ host: nameOf(n), role: w.role, container: w.container });
     }

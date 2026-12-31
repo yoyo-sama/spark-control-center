@@ -64,7 +64,11 @@ function readText(file) {
 async function readRuntimes() {
   try {
     const info = await docker.info();
-    return Object.keys(info.Runtimes || {});
+    return {
+      names: Object.keys(info.Runtimes || {}),
+      // Docker can also hand out the GPU through CDI, with no "nvidia" runtime (API 1.50+).
+      cdi: (info.DiscoveredDevices || []).some((d) => /^nvidia\.com\/gpu/.test(d.ID || '')),
+    };
   } catch {
     return null;
   }
@@ -78,7 +82,7 @@ function snapshotCheck(snapshot, group, id, label, fn) {
 }
 
 // Pure: facts in, checks out. Every fact can be null (source unavailable).
-function buildChecks({ kernel, osPretty, dgx, smi, moduleVersion, runtimes, snapshot, now = Date.now() }) {
+function buildChecks({ kernel, osPretty, dgx, smi, moduleVersion, runtimes, gpuInContainer = false, snapshot, now = Date.now() }) {
   const checks = [];
   const generated = snapshot ? Date.parse(snapshot.generatedAt) : NaN;
 
@@ -103,11 +107,13 @@ function buildChecks({ kernel, osPretty, dgx, smi, moduleVersion, runtimes, snap
   if (runtimes === null) {
     checks.push(check('NVIDIA', 'container-runtime', 'Container GPU runtime', 'unknown', 'N/A', 'Docker socket unavailable.'));
   } else {
-    const has = runtimes.includes('nvidia');
+    const has = runtimes.names.includes('nvidia');
+    // This app's own container seeing the GPU is the best proof that containers can.
+    const works = has || runtimes.cdi || gpuInContainer;
     const ctk = snapshot?.containerToolkit;
-    checks.push(check('NVIDIA', 'container-runtime', 'Container GPU runtime', has ? 'ok' : 'warning',
-      has ? `nvidia runtime${ctk ? ` · toolkit ${ctk}` : ''}` : 'nvidia runtime missing',
-      has ? null : 'Docker has no "nvidia" runtime: containers cannot use the GPU. Reinstall nvidia-container-toolkit, then sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker.'));
+    checks.push(check('NVIDIA', 'container-runtime', 'Container GPU runtime', works ? 'ok' : 'warning',
+      works ? `${has ? 'nvidia runtime' : runtimes.cdi ? 'CDI' : 'GPU visible in containers'}${ctk ? ` · toolkit ${ctk}` : ''}` : 'no GPU access found',
+      works ? null : 'Docker has neither an "nvidia" runtime nor an NVIDIA CDI device: containers cannot use the GPU. Reinstall nvidia-container-toolkit, then sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker.'));
   }
   checks.push(snapshotCheck(snapshot, 'NVIDIA', 'xid', 'Xid errors (7 days)', () => {
     const x = snapshot.xid;
@@ -176,6 +182,7 @@ async function collect() {
     smi,
     moduleVersion: readText(path.join(process.env.HOST_SYS || '/host/sys', 'module/nvidia/version')),
     runtimes,
+    gpuInContainer: smi.ok && fs.existsSync('/.dockerenv'),
     snapshot: readSnapshot(),
   });
 }
