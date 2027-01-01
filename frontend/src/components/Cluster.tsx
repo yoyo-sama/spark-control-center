@@ -132,8 +132,8 @@ function LinkCard({ nodes }: { nodes: ClusterNode[] }) {
                   <td className="font-mono text-xs">{r.addresses.join(', ') || <span className="text-amber-600 dark:text-amber-400">none</span>}</td>
                   <td>{!r.up ? 'down' : r.speedMbps === null ? 'N/A' : `${r.speedMbps / 1000} Gb/s`}</td>
                   <td>{r.mtu ?? 'N/A'}</td>
-                  <td>{r.rdmaActive ? `${bits(r.rates.rdmaRx)} / ${bits(r.rates.rdmaTx)}` : 'inactive'}</td>
-                  <td>{bits(r.rates.ethRx)} / {bits(r.rates.ethTx)}</td>
+                  <td className="!whitespace-normal">{r.rdmaActive ? `${bits(r.rates.rdmaRx)} / ${bits(r.rates.rdmaTx)}` : 'inactive'}</td>
+                  <td className="!whitespace-normal">{bits(r.rates.ethRx)} / {bits(r.rates.ethTx)}</td>
                 </tr>
               ))}
             </tbody>
