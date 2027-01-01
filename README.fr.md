@@ -38,7 +38,7 @@ La barre latérale comporte quatre sections, cinq sur une machine en cluster :
   - **Terminal interactif** : shell in-browser (xterm.js + WebSocket) dans n'importe quel conteneur actif, avec détection automatique bash/sh et redimensionnement
   - **Déploiement GitHub** : clone → build → run d'un dépôt directement depuis l'UI, avec logs en direct (SSE), timeout et nettoyage automatique
   - **Actions** : start / stop / restart / delete avec confirmation
-- **Cluster** (lecture seule, affichée si un câble ConnectX est branché ou si l'app est jumelée) — les deux GB10 côte à côte : GPU, mémoire, CPU, moteurs d'inférence et alertes de santé de chaque machine ; le **lien ConnectX** (adresses, vitesse négociée, MTU, trafic RDMA et TCP/IP) ; les **modèles répartis** sur les deux machines (vLLM, SGLang, Ray, llama.cpp RPC, torchrun) ; la **cohérence** (DGX OS, noyau, pilote, firmware ConnectX, MTU, plafonds), aussi remontée dans les Insights
+- **Cluster** (affichée si un câble ConnectX est branché ou si l'app est jumelée) — les deux GB10 côte à côte : GPU, mémoire, CPU, moteurs d'inférence et alertes de santé de chaque machine ; le **lien ConnectX** (adresses, vitesse négociée, MTU, trafic RDMA et TCP/IP) ; les **modèles répartis** sur les deux machines (vLLM, SGLang, Ray, llama.cpp RPC, torchrun) ; la **cohérence** (DGX OS, noyau, pilote, firmware ConnectX, MTU, plafonds), aussi remontée dans les Insights ; boutons **Redémarrer** et **Éteindre** sur chaque machine, avec confirmation
 - **DGX Dashboard** — le propre dashboard NVIDIA de la machine, embarqué
 
 En dehors de cette navigation :
@@ -167,21 +167,25 @@ sudo install -m 644 host/gb10-tuning/gb10-tuning.path \
                     host/gb10-tuning/gb10-drop-caches.path \
                     host/gb10-tuning/gb10-drop-caches.service \
                     host/gb10-tuning/gb10-reboot.path \
-                    host/gb10-tuning/gb10-reboot.service /etc/systemd/system/
+                    host/gb10-tuning/gb10-reboot.service \
+                    host/gb10-tuning/gb10-poweroff.path \
+                    host/gb10-tuning/gb10-poweroff.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now gb10-tuning.path gb10-tuning.service gb10-drop-caches.path gb10-reboot.path
+sudo systemctl enable --now gb10-tuning.path gb10-tuning.service gb10-drop-caches.path gb10-reboot.path gb10-poweroff.path
 ```
 
 **Vider le cache de pages.** Ce n'est pas un état désiré (rien à rejouer au boot), d'où un chemin à part : l'app dépose `/etc/gb10-tuning/drop-caches.request` (un identifiant aléatoire, rien d'autre), `gb10-drop-caches.path` lance `gb10-apply.py --drop-caches`, qui supprime la demande, fait `sync` puis écrit `3` dans `/proc/sys/vm/drop_caches` et note la mémoire libérée dans `drop-caches.result`. Au plus un vidage toutes les 30 secondes. Utile sur le GB10 car CUDA ne récupère pas toujours le cache de pages : un gros modèle peut échouer à se charger alors que `MemAvailable` semble suffisant.
 
 **Redémarrage propre.** Même schéma : l'app dépose `/etc/gb10-tuning/reboot.request` (un identifiant aléatoire), `gb10-reboot.path` lance `gb10-apply.py --reboot`, qui supprime la demande puis interroge `nvidia-smi` toutes les 5 secondes et attend 3 mesures de suite à 10 % d'utilisation GPU et 60 °C au plus (au plus 5 minutes : au-delà, il redémarre quand même), avant `sync` et `systemctl reboot`. L'avancement est écrit dans `reboot.result` ; `reboot.cancel`, déposé par le bouton **Annuler**, interrompt l'attente. Garde-fou : rien n'est fait si la machine a démarré il y a moins de 5 minutes. L'API exige `{"confirm": "reboot"}` dans le corps. **Comme l'app n'a pas d'authentification, toute personne qui peut l'ouvrir peut redémarrer la machine** (choix assumé). Idée reprise de `gb10-safe-reboot.sh` de [MyDGX](https://github.com/yadox666/MyDGX) (licence MIT), réimplémentée.
 
+**Extinction.** Même déroulement (attente du GPU, annulation possible) avec des fichiers et une unité à part : `poweroff.request`, `gb10-poweroff.path`, `gb10-apply.py --poweroff`, `systemctl poweroff`. Elle se demande depuis la page Cluster. Pour rallumer la machine, il faut appuyer sur son bouton.
+
 `gb10-thermal-monitor.service` pointe sur `thermal-monitor.sh` par un chemin absolu : systemd n'expanse pas `$HOME`, adaptez donc cette ligne `ExecStart=` à la machine avant d'installer l'unité.
 
 ### Désinstallation
 
 ```bash
-sudo systemctl disable --now gb10-tuning.path gb10-tuning.service gb10-drop-caches.path gb10-reboot.path
+sudo systemctl disable --now gb10-tuning.path gb10-tuning.service gb10-drop-caches.path gb10-reboot.path gb10-poweroff.path
 sudo nvidia-smi -rgc
 for f in /sys/devices/system/cpu/cpu*/cpufreq; do cat $f/cpuinfo_max_freq | sudo tee $f/scaling_max_freq >/dev/null; done
 ```
@@ -313,7 +317,7 @@ sudo rm /usr/local/sbin/nvme-smart.py /etc/systemd/system/nvme-smart.service /et
 
 ### Le principe
 
-Deux GB10 reliés par leur port ConnectX (guide NVIDIA [Connect Two Sparks](https://build.nvidia.com/spark/connect-two-sparks)). Chaque machine garde sa propre app sur `127.0.0.1`. Un second conteneur, le **relais** (`peer`), est le seul point que l'autre machine peut joindre : il écoute sur l'adresse du câble uniquement, exige un jeton partagé et ne répond qu'à une requête, l'état de la machine en lecture seule. Il n'a ni `docker.sock`, ni montage, ni privilège. Aucune machine ne peut agir sur l'autre.
+Deux GB10 reliés par leur port ConnectX (guide NVIDIA [Connect Two Sparks](https://build.nvidia.com/spark/connect-two-sparks)). Chaque machine garde sa propre app sur `127.0.0.1`. Un second conteneur, le **relais** (`peer`), est le seul point que l'autre machine peut joindre : il écoute sur l'adresse du câble uniquement, exige un jeton partagé et n'accepte que deux requêtes : lire l'état de la machine, et lui demander un redémarrage, une extinction ou leur annulation. Il n'a ni `docker.sock`, ni montage, ni privilège. Ces deux boutons sont la seule action possible d'une machine sur l'autre ; ils demandent les unités `gb10-reboot` et `gb10-poweroff` sur la machine visée (« Réglages GB10 »). **Toute personne qui peut ouvrir l'une des deux apps peut donc éteindre les deux machines.**
 
 Le jeton circule en HTTP simple : à utiliser sur le câble direct entre les deux machines, pas sur un réseau partagé.
 
@@ -415,6 +419,8 @@ Les deux adresses sont inversées sur la seconde machine. Le relais écoute sur 
 | GET | `/api/audit?limit=200` | Journal d'activité, du plus récent au plus ancien |
 | GET | `/api/cluster` | Les deux machines, le lien, les modèles répartis et les écarts |
 | GET | `/api/cluster/node` | État de cette machine seule (ce que le relais transmet) |
+| POST | `/api/cluster/power` | Redémarre ou éteint une machine du cluster ; corps `{"address", "action", "confirm"}`, `action` = `reboot`, `poweroff` ou `cancel`, répétée dans `confirm` |
+| POST | `/api/cluster/node/power` | La même demande pour cette machine seule (appelée par le relais) |
 | GET | `/api/machine` | Identité machine |
 | GET | `/api/updates` | Mises à jour système (apt) |
 | WS | `/api/exec/:id` | Terminal interactif |
@@ -440,4 +446,4 @@ python3 host/gb10-tuning/test_apply.py # script d'apply côté hôte
 
 ## Note sécurité
 
-L'application n'a **pas d'authentification** et le terminal donne un shell dans les conteneurs. L'app se lie uniquement à `127.0.0.1` (le relais de cluster, optionnel, n'expose qu'un état en lecture seule protégé par jeton), les requêtes cross-origin sont refusées (aucun en-tête CORS n'est envoyé), et les upgrades WebSocket dont l'`Origin` ne correspond pas à l'hôte du serveur sont rejetées — un navigateur n'applique pas de CORS aux WebSockets, donc n'importe quelle page visitée aurait sinon pu ouvrir un shell dans un conteneur. Rien de tout cela n'est de l'authentification : à réserver à un réseau local ou un environnement de confiance ; placez-la derrière un proxy avec authentification si elle doit sortir de la machine.
+L'application n'a **pas d'authentification** et le terminal donne un shell dans les conteneurs. L'app se lie uniquement à `127.0.0.1` (le relais de cluster, optionnel, n'expose, derrière un jeton, que l'état de la machine, son redémarrage et son extinction), les requêtes cross-origin sont refusées (aucun en-tête CORS n'est envoyé), et les upgrades WebSocket dont l'`Origin` ne correspond pas à l'hôte du serveur sont rejetées — un navigateur n'applique pas de CORS aux WebSockets, donc n'importe quelle page visitée aurait sinon pu ouvrir un shell dans un conteneur. Rien de tout cela n'est de l'authentification : à réserver à un réseau local ou un environnement de confiance ; placez-la derrière un proxy avec authentification si elle doit sortir de la machine.

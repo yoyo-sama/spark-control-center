@@ -816,3 +816,27 @@ jeton, voisine arrêtée signalée puis retrouvée en quelques secondes. Deux d�
 3. `docker compose stop peer` sur l'une : l'autre doit l'annoncer injoignable, puis la retrouver.
 4. Lancer un modèle réparti : il doit apparaître sur les deux machines, et la colonne RDMA doit bouger.
 5. Redémarrer une machine câble branché : son relais doit revenir seul.
+
+## 2027-01-01 — Redémarrer et éteindre chaque machine depuis la page Cluster
+
+Demande de Lionel : deux boutons sur chaque nœud pour éteindre et redémarrer.
+
+- **Boutons** « Reboot » et « Shut down » sur chaque carte. La confirmation nomme la machine, les modèles qui
+  seront arrêtés et, pour une extinction, rappelle qu'il faut appuyer sur le bouton de la machine pour la
+  rallumer. « Cancel » pendant l'attente du GPU.
+- **Hôte** : l'extinction suit le même déroulement que le redémarrage propre, avec des fichiers et une unité à
+  part (`gb10-poweroff.*`). Écarté : un champ « action » dans `reboot.request`, qu'un `apply.py` plus ancien
+  aurait ignoré en redémarrant la machine.
+- **Relais** : accepte trois actions fixes en plus de l'état, toujours avec le jeton. L'app n'accepte que les
+  machines de `CLUSTER_PEERS`, et l'API exige l'action répétée dans `confirm`.
+- Demandes et annulations figurent dans le journal d'activité des deux machines.
+
+Vérifié en simulation : extinction demandée à la voisine (et à elle seule) puis annulée, redémarrage local,
+machine inconnue et confirmation absente refusées. Aucune machine réelle n'a été éteinte ni redémarrée.
+
+## ⏳ TEST EN ATTENTE — alimentation (posé le 2027-01-01, non joué)
+
+1. Sur les deux machines : mettre à jour l'app, puis réinstaller `apply.py` et les unités (README, « Réglages GB10 »).
+2. Depuis `promaxgb10-95c7`, « Reboot » sur `gb10-demo` puis « Cancel » : rien ne doit redémarrer.
+3. Recommencer sans annuler : `gb10-demo` devient injoignable, puis revient seule avec son relais.
+4. « Shut down » sur `gb10-demo`, puis la rallumer à la main.

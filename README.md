@@ -38,7 +38,7 @@ The sidebar has four sections, five on a clustered machine:
   - **Interactive terminal**: in-browser shell (xterm.js + WebSocket) in any running container, with automatic bash/sh detection and resizing
   - **GitHub deploy**: clone → build → run a repository straight from the UI, with live logs (SSE), timeout and automatic cleanup
   - **Actions**: start / stop / restart / delete with confirmation
-- **Cluster** (read-only, shown when a ConnectX cable is connected or the app is paired) — both GB10s side by side: GPU, memory, CPU, inference engines and health alerts of each machine; the **ConnectX link** (addresses, negotiated speed, MTU, RDMA and TCP/IP traffic); **models split** across the machines (vLLM, SGLang, Ray, llama.cpp RPC, torchrun); **consistency** (DGX OS, kernel, driver, ConnectX firmware, MTU, caps), also reported in the Insights
+- **Cluster** (shown when a ConnectX cable is connected or the app is paired) — both GB10s side by side: GPU, memory, CPU, inference engines and health alerts of each machine; the **ConnectX link** (addresses, negotiated speed, MTU, RDMA and TCP/IP traffic); **models split** across the machines (vLLM, SGLang, Ray, llama.cpp RPC, torchrun); **consistency** (DGX OS, kernel, driver, ConnectX firmware, MTU, caps), also reported in the Insights; **Reboot** and **Shut down** buttons on each machine, with a confirmation
 - **DGX Dashboard** — the machine's own NVIDIA dashboard, embedded
 
 Outside that navigation:
@@ -167,21 +167,25 @@ sudo install -m 644 host/gb10-tuning/gb10-tuning.path \
                     host/gb10-tuning/gb10-drop-caches.path \
                     host/gb10-tuning/gb10-drop-caches.service \
                     host/gb10-tuning/gb10-reboot.path \
-                    host/gb10-tuning/gb10-reboot.service /etc/systemd/system/
+                    host/gb10-tuning/gb10-reboot.service \
+                    host/gb10-tuning/gb10-poweroff.path \
+                    host/gb10-tuning/gb10-poweroff.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now gb10-tuning.path gb10-tuning.service gb10-drop-caches.path gb10-reboot.path
+sudo systemctl enable --now gb10-tuning.path gb10-tuning.service gb10-drop-caches.path gb10-reboot.path gb10-poweroff.path
 ```
 
 **Drop page cache.** Not a desired state (nothing to replay at boot), so it has its own path: the app drops `/etc/gb10-tuning/drop-caches.request` (a random id, nothing else), `gb10-drop-caches.path` runs `gb10-apply.py --drop-caches`, which deletes the request, runs `sync` then writes `3` to `/proc/sys/vm/drop_caches` and records the memory freed in `drop-caches.result`. At most one drop every 30 seconds. Useful on the GB10 because CUDA does not always reclaim the page cache, so a large model can fail to load while `MemAvailable` looks fine.
 
 **Safe reboot.** Same pattern: the app drops `/etc/gb10-tuning/reboot.request` (a random id), `gb10-reboot.path` runs `gb10-apply.py --reboot`, which deletes the request, then polls `nvidia-smi` every 5 seconds and waits for 3 samples in a row at or below 10 % GPU utilization and 60 °C (at most 5 minutes: past that it reboots anyway), before `sync` and `systemctl reboot`. Progress is written to `reboot.result`; `reboot.cancel`, dropped by the **Cancel** button, stops the wait. Safeguard: nothing happens if the machine booted less than 5 minutes ago. The API requires `{"confirm": "reboot"}` in the body. **Since the app has no authentication, anyone who can open it can reboot the machine** (accepted choice). Idea taken from [MyDGX](https://github.com/yadox666/MyDGX)'s `gb10-safe-reboot.sh` (MIT license), reimplemented.
 
+**Shutdown.** Same steps (GPU wait, can be cancelled) with its own files and unit: `poweroff.request`, `gb10-poweroff.path`, `gb10-apply.py --poweroff`, `systemctl poweroff`. It is requested from the Cluster page. To start the machine again, someone has to press its power button.
+
 `gb10-thermal-monitor.service` points at `thermal-monitor.sh` through an absolute path: systemd does not expand `$HOME`, so adjust that `ExecStart=` line to this machine before installing the unit.
 
 ### Uninstall
 
 ```bash
-sudo systemctl disable --now gb10-tuning.path gb10-tuning.service gb10-drop-caches.path gb10-reboot.path
+sudo systemctl disable --now gb10-tuning.path gb10-tuning.service gb10-drop-caches.path gb10-reboot.path gb10-poweroff.path
 sudo nvidia-smi -rgc
 for f in /sys/devices/system/cpu/cpu*/cpufreq; do cat $f/cpuinfo_max_freq | sudo tee $f/scaling_max_freq >/dev/null; done
 ```
@@ -313,7 +317,7 @@ sudo rm /usr/local/sbin/nvme-smart.py /etc/systemd/system/nvme-smart.service /et
 
 ### The principle
 
-Two GB10s connected through their ConnectX port (NVIDIA's [Connect Two Sparks](https://build.nvidia.com/spark/connect-two-sparks) guide). Each machine keeps its own app on `127.0.0.1`. A second container, the **relay** (`peer`), is the only part the other machine can reach: it listens on the cable's address only, requires a shared token and answers a single request, the machine's read-only status. It has no `docker.sock`, no mount and no privilege. Neither machine can act on the other.
+Two GB10s connected through their ConnectX port (NVIDIA's [Connect Two Sparks](https://build.nvidia.com/spark/connect-two-sparks) guide). Each machine keeps its own app on `127.0.0.1`. A second container, the **relay** (`peer`), is the only part the other machine can reach: it listens on the cable's address only, requires a shared token and accepts two requests only: reading the machine's status, and asking it for a reboot, a shutdown or their cancellation. It has no `docker.sock`, no mount and no privilege. Those two buttons are the only thing one machine can do to the other; they need the `gb10-reboot` and `gb10-poweroff` units on the target machine (“GB10 tuning”). **Anyone who can open either app can therefore shut down both machines.**
 
 The token travels over plain HTTP: use it on the direct cable between the two machines, not on a shared network.
 
@@ -415,6 +419,8 @@ The two addresses are swapped on the second machine. The relay listens on port 8
 | GET | `/api/audit?limit=200` | Activity log, newest first |
 | GET | `/api/cluster` | Both machines, the link, split models and differences |
 | GET | `/api/cluster/node` | This machine's own status (what the relay passes on) |
+| POST | `/api/cluster/power` | Reboots or shuts down a cluster machine; body `{"address", "action", "confirm"}`, `action` = `reboot`, `poweroff` or `cancel`, repeated in `confirm` |
+| POST | `/api/cluster/node/power` | The same request for this machine only (called by the relay) |
 | GET | `/api/machine` | Machine identity |
 | GET | `/api/updates` | System updates (apt) |
 | WS | `/api/exec/:id` | Interactive terminal |
@@ -440,4 +446,4 @@ python3 host/gb10-tuning/test_apply.py # root-side apply script
 
 ## Security note
 
-The application has **no authentication** and the terminal grants a shell inside containers. The app binds to `127.0.0.1` only (the optional cluster relay exposes nothing but a token-protected read-only status), cross-origin requests are refused (no CORS header is sent), and WebSocket upgrades whose `Origin` does not match the server's own host are rejected — a browser applies no CORS to WebSockets, so any page the user visited could otherwise have opened a shell in a container. None of this is authentication: intended for a local network or trusted environment; put it behind an authenticating proxy if it must leave the machine.
+The application has **no authentication** and the terminal grants a shell inside containers. The app binds to `127.0.0.1` only (the optional cluster relay exposes, behind a token, only the machine's status, reboot and shutdown), cross-origin requests are refused (no CORS header is sent), and WebSocket upgrades whose `Origin` does not match the server's own host are rejected — a browser applies no CORS to WebSockets, so any page the user visited could otherwise have opened a shell in a container. None of this is authentication: intended for a local network or trusted environment; put it behind an authenticating proxy if it must leave the machine.

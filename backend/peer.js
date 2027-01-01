@@ -1,14 +1,17 @@
 // Cluster relay: the only part of the app reachable from the other machine.
 // The app itself has no authentication and holds docker.sock, so it stays on 127.0.0.1.
 // This separate, unprivileged process listens on ONE address (the cluster link), and
-// answers ONE request, GET /status with the shared token, by fetching ONE fixed local
-// URL. Nothing the caller sends is forwarded, so no other route can be reached through it.
+// answers TWO requests carrying the shared token, each mapped to ONE fixed local URL:
+//   GET /status            this machine's status
+//   POST /power/<action>   reboot | poweroff | cancel (buttons of the Cluster page)
+// Nothing else the caller sends is forwarded, so no other route can be reached through it.
 const http = require('http');
 const crypto = require('crypto');
 const net = require('net');
 
 const RETRY_MS = 10000;
 const MIN_TOKEN = 32;
+const POWER = new Map(['reboot', 'poweroff', 'cancel'].map((a) => [`/power/${a}`, a]));
 
 function configError({ bind, token }) {
   if (!net.isIP(bind || '')) return 'CLUSTER_BIND must be the IP address of this machine on the cluster link';
@@ -27,9 +30,20 @@ function createRelay({ token, upstream, timeoutMs = 4000 }) {
       res.end(typeof body === 'string' ? body : JSON.stringify(body));
     };
     if (!crypto.timingSafeEqual(digest(req.headers.authorization || ''), expected)) return send(401, { error: 'Unauthorized' });
-    if (req.method !== 'GET' || req.url !== '/status') return send(404, { error: 'Not found' });
+    const action = req.method === 'POST' ? POWER.get(req.url) : null;
+    if (!action && !(req.method === 'GET' && req.url === '/status')) return send(404, { error: 'Not found' });
     try {
-      const r = await fetch(upstream, { signal: AbortSignal.timeout(timeoutMs), redirect: 'error' });
+      const options = { signal: AbortSignal.timeout(timeoutMs), redirect: 'error' };
+      if (action) {
+        const r = await fetch(`${upstream}/power`, {
+          ...options,
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action, confirm: action }),
+        });
+        return send(r.status === 404 ? 502 : r.status, await r.text());
+      }
+      const r = await fetch(upstream, options);
       if (!r.ok) return send(502, { error: `Local app answered ${r.status}` });
       return send(200, await r.text());
     } catch {
