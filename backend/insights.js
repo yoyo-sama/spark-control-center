@@ -9,6 +9,7 @@ const { readSummary } = require('./updates');
 const { readStorage } = require('./storage');
 const health = require('./health');
 const { readFirmware } = require('./firmware');
+const cluster = require('./cluster');
 
 const router = express.Router();
 const docker = new Docker({ socketPath: '/var/run/docker.sock' });
@@ -110,6 +111,16 @@ async function platformHealthFacts() {
   }
 }
 
+// Only for a configured cluster: a machine on its own has nothing to report here.
+async function clusterFacts() {
+  try {
+    const c = await cluster.collect();
+    return c.configured ? c.checks.filter((x) => x.status === 'warning' || x.status === 'critical') : [];
+  } catch {
+    return [];
+  }
+}
+
 async function collectFacts() {
   const facts = {
     gpuClockCapSet: gpuClockCapSet(),
@@ -118,6 +129,7 @@ async function collectFacts() {
     portConflicts: await portConflictsFacts(),
     nvmeHealth: nvmeHealthFacts(),
     platformHealth: await platformHealthFacts(),
+    cluster: await clusterFacts(),
     firmwareUpdates: (() => {
       try {
         return (readFirmware().fwupd || []).filter((d) => d.update);

@@ -2,8 +2,8 @@
 
 > Document de passation : tout ce qu'un autre assistant (ou un humain) doit savoir pour reprendre le projet
 > à froid. **À tenir à jour à chaque changement notable** (voir `CLAUDE.md`).
-> Dernière mise à jour : 2026-12-11, sur `main` = `945def5` (merge de la PR #14, journal d'activité) ;
-> branche `claude/project-thread-yeefdq` = espace disque + redémarrage propre (lot 1 MyDGX, point 8, dernier).
+> Dernière mise à jour : 2027-01-01, avec la PR #16 (au-dessus de `main` = `6d53e02`) :
+> prise en charge du cluster de deux GB10.
 
 ## 1. En une phrase
 
@@ -74,6 +74,9 @@ backend/
   insights.js   /api/insights : moteur de constats ; rules.js = catalogue des règles
   ports.js      /api/ports : changer le port publié d'un conteneur (édite la ligne ports: du compose)
   hostports.js  ports d'écoute des conteneurs host-network via /proc
+  cluster.js    /api/cluster : cette machine + sa voisine, écarts (buildChecks), modèles répartis (spanning) ;
+                clusterlink.js = ports ConnectX (sysfs, débits), workloads.js = moteurs vus dans /proc
+  peer.js       relais de cluster : processus du service compose `peer` (profil `cluster`)
   machine.js    /api/machine : identité machine (marque, modèle, série, OS…)
   updates.js    /api/updates : mises à jour apt (lit les fichiers écrits par l'hôte)
   metrics.js    métriques système / GPU / conteneurs
@@ -109,6 +112,14 @@ host/
    `nvme-smart.timer` écrit `/var/lib/spark-control-center/nvme-smart.json` (nvme-cli, sinon smartctl), et
    `dgx-health.timer` écrit `health.json` (Xid via journalctl -k, DKMS, reboot-required, unités en échec, dpkg,
    firmware fwupd en cache, versions des paquets clés). On n'utilise **pas** l'API du DGX Dashboard (auth propre, `127.0.0.1` seulement).
+
+### Cluster (machine ↔ machine)
+
+L'app reste sur `127.0.0.1`. Le service `peer` (réseau hôte, sans montage ni privilège) écoute sur
+`CLUSTER_BIND:8082` et ne répond qu'à `GET /status` avec `CLUSTER_TOKEN`, en relisant
+`http://127.0.0.1:8081/api/cluster/node`. L'app interroge `CLUSTER_PEERS`. Lecture seule dans les deux sens.
+Pas de `ports:` lié à l'adresse du câble : Docker refuserait de démarrer le conteneur câble débranché, le
+relais réessaie toutes les 10 s. Les lignes de commande des moteurs ne sortent jamais (clés d'API possibles).
 
 ## 4. Déploiement sur le GB10
 
@@ -156,6 +167,16 @@ host/
   conteneur, `/proc/1/root` est refusé (EACCES) : l'espace libre passe par `statfs` sur un bind mount de
   la même partition (`/etc/gb10-tuning`).
 
+- **Cluster (relevé du 2026-12-31, lecture seule)** : un câble QSFP sur le port 1. `promaxgb10-95c7` =
+  10.100.0.2 (`enp1s0f1np1`) et 10.100.1.2 (`enP2p1s0f1np1`) ; `gb10-demo` = 10.100.0.1 et 10.100.1.1. 200 Gb/s
+  négociés, MTU 1500, RoCE actif, firmware 28.50.1002, SSH sans mot de passe entre elles. Même DGX OS (OTA
+  7.6.0), noyau 7.0.0-1028-nvidia, pilote 580.196.11. Aucun modèle réparti ce jour-là : SGLang (`--tp-size=1`)
+  sur `gb10-demo` seule. Alias SSH NVIDIA Sync depuis le PC W11 : `gb10` et `gb10-demo`, utilisateur `spark`.
+- Ces deux GB10 donnent le GPU aux conteneurs par **CDI** : pas de runtime Docker `nvidia`, et c'est normal.
+- Une prise QSFP = deux interfaces (`enp1s0fX`, `enP2p1s0fX`), chacune derrière un PCIe Gen5 x4 : les deux
+  doivent avoir une adresse, leurs 200 Gb/s ne s'additionnent pas. Le trafic RDMA n'apparaît que dans
+  `infiniband/*/ports/1/counters`, le TCP/IP que dans `net/*/statistics`.
+
 ## 6. Décisions prises
 
 **Module Agents (OpenClaw + Hermes via NemoClaw)** — décisions de Lionel du 2026-09-24, détaillées dans
@@ -188,11 +209,12 @@ purgés après 7 jours ; pas de SQLite, l'image reste en Node 20.
 **Autres** : pas d'authentification en v1 (bind localhost, pas de CORS, WebSocket filtré sur `Origin`) ;
 conteneur non privilégié ; défaut plafond GPU 2100 MHz, CPU 3000 MHz suggéré.
 
-## 7. État actuel (2026-12-11)
+## 7. État actuel (2026-12-31)
 
 | PR | Branche | État |
 |---|---|---|
-| #15 Espace disque + redémarrage | `claude/project-thread-yeefdq` | Ouverte. Lot 1 MyDGX, point 8 (dernier). Répartition du disque racine dans la carte Storage (`du` horaire dans `dgx-health.py`) + carte « Reboot » (`apply.py --reboot`, unités `gb10-reboot.*`). Après merge : réinstaller `dgx-health.py`/`.service` et `apply.py`, installer les unités, jouer le test « ⏳ espace disque et redémarrage ». |
+| #16 Cluster de deux GB10 | `claude/project-thread-nyr932` | **Mergée** 2027-01-01. Page « Cluster », relais `peer`, règle `cluster-health`. Installée depuis la branche sur les deux GB10 le 2026-12-31 (`.env` en place), essai concluant. Les deux machines repassent sur `main` après le merge. Reste à voir : un vrai modèle réparti et le trafic RDMA. |
+| #15 Espace disque + redémarrage | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`6d53e02`). Lot 1 MyDGX, point 8 (dernier). Répartition du disque racine dans la carte Storage (`du` horaire dans `dgx-health.py`) + carte « Reboot » (`apply.py --reboot`, unités `gb10-reboot.*`). Après merge : réinstaller `dgx-health.py`/`.service` et `apply.py`, installer les unités, jouer le test « ⏳ espace disque et redémarrage ». |
 | #14 Journal d'activité | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`945def5`). Lot 1 MyDGX, point 7. Middleware d'audit + carte « Activity log » en bas de la page GB10. Rebuild seul, aucun fichier hôte. |
 | #13 Firmware + historique | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`d149415`). Lot 1 MyDGX, points 5 et 6 (historique de télémétrie JSONL, volume `scc-data`, ajouté à la même PR). Carte « Firmware » (fwupd + mises à jour en attente, ConnectX via sysfs, versions installées repliables) + `GET /api/firmware` + règle `firmware-update-pending`. `dgx-health.py` étendu : le réinstaller après merge. |
 | #12 Centre de santé | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`d83b67e`). Lot 1 MyDGX, point 4. Carte « Platform health » + `GET /api/health` + timer hôte `dgx-health` + règle Insights `platform-health`. Après merge : installer le timer, jouer le test « ⏳ centre de santé » du changelog. |
@@ -218,6 +240,8 @@ checkout de `~/Téléchargements`) ; l'essentiel est repris dans le document de 
 
 ## 8. Travaux candidats
 
+- Cluster : agir sur la machine voisine depuis une seule interface (non décidé : ouvre un accès en écriture
+  entre les machines) ; lancer un modèle réparti depuis l'app ; mesurer le débit réel du lien.
 - Scaffold de dev Docker (`docker-compose.dev.yml`).
 - Conflits de ports avec les **processus hôte** (étendre `hostports.js`, aujourd'hui limité aux conteneurs
   host-network ; la règle `container-port-conflict` existe déjà dans `rules.js`).

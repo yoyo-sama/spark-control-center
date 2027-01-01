@@ -6,10 +6,11 @@ import ContainerDetail from './components/ContainerDetail';
 import DgxDashboard from './components/DgxDashboard';
 import Gb10 from './components/Gb10';
 import Apps from './components/Apps';
+import Cluster from './components/Cluster';
 import DeployModal from './components/DeployModal';
 import DeployLog from './components/DeployLog';
 import ConfirmModal from './components/ConfirmModal';
-import type { Container, MachineInfo, View } from './types';
+import type { ClusterInfo, Container, MachineInfo, View } from './types';
 
 interface DeployForm {
   repo: string;
@@ -33,6 +34,7 @@ function App() {
   const [selectedContainerId, setSelectedContainerId] = useState<string | null>(null);
   const [appTab, setAppTab] = useState<string | undefined>();
   const [machine, setMachine] = useState<MachineInfo | null>(null);
+  const [showCluster, setShowCluster] = useState(false);
 
   const fetchContainers = async () => {
     try {
@@ -71,6 +73,11 @@ function App() {
       .then((res) => (res.ok ? res.json() : null))
       .then(setMachine)
       .catch(() => setMachine(null));
+    // The Cluster entry only exists on a machine that is paired, or cabled to another one.
+    fetch('/api/cluster')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((c: ClusterInfo | null) => setShowCluster(!!c && (c.configured || c.linkDetected || c.problems.length > 0)))
+      .catch(() => setShowCluster(false));
   }, []);
 
   const machineLabel = machine?.chip?.name ?? machine?.platform?.name ?? 'Machine';
@@ -143,16 +150,15 @@ function App() {
     fetchContainers();
   };
 
+  const VIEW_TITLES: Partial<Record<View, string>> = {
+    gb10: machineLabel,
+    cluster: 'Cluster',
+    apps: 'Apps',
+    dashboard: 'Containers',
+    dgx: 'DGX Dashboard',
+  };
   const headerTitle =
-    currentView === 'gb10'
-      ? machineLabel
-      : currentView === 'apps'
-        ? 'Apps'
-        : currentView === 'dashboard'
-          ? 'Containers'
-          : currentView === 'dgx'
-            ? 'DGX Dashboard'
-            : containers.find((c) => c.id === selectedContainerId)?.name ?? 'Container detail';
+    VIEW_TITLES[currentView] ?? containers.find((c) => c.id === selectedContainerId)?.name ?? 'Container detail';
 
   return (
     <div className="flex h-screen bg-base text-fg font-sans">
@@ -161,13 +167,14 @@ function App() {
         onViewChange={setCurrentView}
         machineLabel={machineLabel}
         machineSubtitle={machineSubtitle}
+        showCluster={showCluster}
       />
 
       <main className="flex-1 overflow-y-auto flex flex-col">
         <header className="sticky top-0 z-40 h-16 shrink-0 px-6 border-b border-line bg-base/80 backdrop-blur flex justify-between items-center">
-          <h1 className="text-base font-semibold tracking-tight">{headerTitle}</h1>
+          <h1 className="text-[16px] leading-6 font-semibold tracking-tight">{headerTitle}</h1>
           <div className="flex gap-2.5 items-center">
-            {currentView === 'gb10' || currentView === 'dgx' || currentView === 'apps' ? null : (
+            {currentView === 'gb10' || currentView === 'cluster' || currentView === 'dgx' || currentView === 'apps' ? null : (
               <button
                 onClick={() => setShowDeployModal(true)}
                 className="px-3.5 h-9 rounded-lg bg-accent text-accent-fg text-sm font-medium hover:opacity-90 transition-opacity inline-flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/30"
@@ -207,6 +214,8 @@ function App() {
               machine={machine}
             />
           )}
+
+          {currentView === 'cluster' && <Cluster />}
 
           {currentView === 'apps' && <Apps initialAppId={appTab} />}
 

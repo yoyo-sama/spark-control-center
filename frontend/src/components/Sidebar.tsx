@@ -1,4 +1,4 @@
-import { AppWindow, Container, Cpu, Gauge, LayoutDashboard, Moon, Sun } from 'lucide-react';
+import { AppWindow, Container, Cpu, Gauge, LayoutDashboard, Moon, Network, Sun } from 'lucide-react';
 import { useTheme } from '../lib/theme';
 import type { View } from '../types';
 
@@ -7,9 +7,10 @@ interface Props {
   onViewChange: (view: View) => void;
   machineLabel: string;
   machineSubtitle: string;
+  showCluster: boolean;
 }
 
-export default function Sidebar({ currentView, onViewChange, machineLabel, machineSubtitle }: Props) {
+export default function Sidebar({ currentView, onViewChange, machineLabel, machineSubtitle, showCluster }: Props) {
   const { isDark, toggle } = useTheme();
 
   return (
@@ -38,6 +39,19 @@ export default function Sidebar({ currentView, onViewChange, machineLabel, machi
           <Cpu size={16} strokeWidth={2} />
           {machineLabel}
         </button>
+        {showCluster && (
+          <button
+            onClick={() => onViewChange('cluster')}
+            className={`w-full flex items-center gap-2.5 px-3 h-9 rounded-lg text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/20 ${
+              currentView === 'cluster'
+                ? 'bg-hover text-fg'
+                : 'text-muted hover:text-fg hover:bg-hover'
+            }`}
+          >
+            <Network size={16} strokeWidth={2} />
+            Cluster
+          </button>
+        )}
         <button
           onClick={() => onViewChange('apps')}
           className={`w-full flex items-center gap-2.5 px-3 h-9 rounded-lg text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/20 ${

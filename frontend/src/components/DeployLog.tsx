@@ -73,7 +73,7 @@ export default function DeployLog({ deployId, onDone }: Props) {
       <div className="bg-elevated border border-line rounded-xl shadow-2xl w-full max-w-3xl max-h-[80vh] mx-4 flex flex-col">
         <div className="px-6 h-16 border-b border-line flex justify-between items-center shrink-0">
           <div className="flex items-center gap-3">
-            <h2 className="text-base font-semibold tracking-tight">Deploy logs</h2>
+            <h2 className="text-[16px] leading-6 font-semibold tracking-tight">Deploy logs</h2>
             <span className={`text-xs font-medium inline-flex items-center gap-1.5 ${statusColor}`}>
               {status === 'running' && <Loader2 size={12} className="animate-spin" />}
               {statusLabel}

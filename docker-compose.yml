@@ -48,6 +48,10 @@ services:
     environment:
       - PORT=3001
       - HISTORY_DIR=/data/history
+      # Cluster de deux GB10 (optionnel, voir .env.example) : adresse(s) de l'autre machine
+      # et jeton partagé. Vides = machine seule.
+      - CLUSTER_PEERS=${CLUSTER_PEERS:-}
+      - CLUSTER_TOKEN=${CLUSTER_TOKEN:-}
       - OLLAMA_URL=http://host.docker.internal:11434
       # Hors Docker le backend retombe sur le home de l'utilisateur courant ; dans le
       # conteneur il tourne en root, où ce home est /root et ne contient rien de tout
@@ -66,6 +70,25 @@ services:
             - driver: nvidia
               count: all
               capabilities: [gpu]
+
+  # Relais de cluster, démarré seulement avec COMPOSE_PROFILES=cluster : le seul composant que
+  # l'autre GB10 peut joindre. L'app, sans authentification et liée à docker.sock, reste sur
+  # 127.0.0.1. Ce relais n'a ni montage, ni privilège : il répond à une seule requête en
+  # lecture seule, avec jeton. Réseau de l'hôte, car l'adresse du câble n'existe que quand il
+  # est branché : le relais réessaie, là où un `ports:` empêcherait le conteneur de démarrer.
+  peer:
+    build: .
+    command: ["node", "peer.js"]
+    profiles: ["cluster"]
+    restart: unless-stopped
+    network_mode: host
+    user: node
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      - CLUSTER_BIND=${CLUSTER_BIND:-}
+      - CLUSTER_TOKEN=${CLUSTER_TOKEN:-}
 
 volumes:
   scc-data:

@@ -777,3 +777,42 @@ Fichiers : `host/dgx-health/{dgx-health.py,dgx-health.service,test_dgx_health.py
    passer en « cancelled », sans redémarrage.
 4. Recommencer GPU au repos : redémarrage en ~15 s, l'app revient seule. Vérifier si `nvidia-smi` donne une
    utilisation et une température numériques sur le GB10 (sinon l'attente ne se fait que sur ce qui est lu).
+
+## 2026-12-31 — Prise en charge d'un cluster de deux GB10
+
+Demande de Lionel : « j'ai mis mes 2 GB10 en cluster, il faudrait que ce soit pris en charge ». Lecture
+retenue : voir les deux machines, leur lien et les modèles répartis depuis l'app. État réel relevé en lecture
+seule sur les deux machines avant de finir le code (valeurs dans `docs/HANDOVER.md`, section 5).
+
+- **Page « Cluster »** : les deux machines côte à côte, le lien ConnectX, les modèles répartis, les écarts de
+  versions et de réglages. Visible seulement si un câble est branché ou si l'app est jumelée.
+- **Relais `peer`** : l'app n'a pas d'authentification et tient `docker.sock`, donc elle reste sur `127.0.0.1`.
+  Un conteneur séparé, sans montage ni privilège, écoute sur l'adresse du câble, exige un jeton et ne sait
+  relire qu'une URL locale. Écartés : publier l'app sur le lien (accès root à la voisine), une clé SSH montée
+  dans le conteneur (même portée), un `ports:` lié à l'adresse du câble (conteneur bloqué câble débranché).
+- **Moteurs** : reconnus par leurs processus ; seuls le moteur, le modèle et les options de répartition sont
+  extraits, jamais la ligne de commande.
+- **Réponse de la voisine** : reconstruite champ par champ, bornée à 256 Kio et 5 s.
+- **Insights** : règle `cluster-health` (voisine injoignable, lien dégradé, écarts).
+- Corrigé au passage : le titre de l'en-tête était invisible sur toutes les pages, comme celui des fenêtres de confirmation et de déploiement (`text-base` prend ici la
+  couleur de fond `base`, pas la taille de police).
+
+Vérifié avec deux apps et deux relais simulés sur un même poste, aux valeurs relevées (adresses, MTU, compteurs
+à 0) : page, non-appairage, voisine coupée, jeton refusé, adresse absente au démarrage. Non vérifié : les
+conteneurs eux-mêmes et le trafic RDMA réel.
+
+**Essai réel le 2026-12-31** (choix de Lionel : essayer avant de fusionner), branche installée sur les deux
+GB10 : chaque machine voit l'autre, 10 contrôles sur 10 ok, relais lié à l'adresse du câble seulement, 401 sans
+jeton, voisine arrêtée signalée puis retrouvée en quelques secondes. Deux défauts corrigés ensuite :
+
+- « nvidia runtime missing » à tort sur les deux machines : ces GB10 donnent le GPU aux conteneurs par CDI, sans
+  runtime `nvidia`. `health.js` accepte maintenant le runtime, un périphérique CDI, ou le GPU vu depuis l'app.
+- Modèle affiché « model » (chemin `/model` du conteneur) : `--served-model-name` / `--alias` est préféré.
+
+## ⏳ TEST EN ATTENTE — cluster, le reste (posé le 2026-12-31 ; points 1 à 3 joués, 4 et 5 non joués)
+
+1. Sur les deux machines : `git pull`, `.env` (README, « Cluster »), `docker compose up -d --build`.
+2. Page Cluster : les deux machines présentes, lien à 200 Gb/s sur les deux interfaces, aucun écart inattendu.
+3. `docker compose stop peer` sur l'une : l'autre doit l'annoncer injoignable, puis la retrouver.
+4. Lancer un modèle réparti : il doit apparaître sur les deux machines, et la colonne RDMA doit bouger.
+5. Redémarrer une machine câble branché : son relais doit revenir seul.
