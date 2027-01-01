@@ -2,8 +2,8 @@
 
 > Document de passation : tout ce qu'un autre assistant (ou un humain) doit savoir pour reprendre le projet
 > à froid. **À tenir à jour à chaque changement notable** (voir `CLAUDE.md`).
-> Dernière mise à jour : 2027-01-01, sur `main` = `eeca82a` (merge de la PR #16, cluster) ;
-> branche `claude/project-thread-nyr932` = boutons « Redémarrer » et « Éteindre » de la page Cluster.
+> Dernière mise à jour : 2027-01-01, avec la PR #17 (au-dessus de `main` = `eeca82a`) :
+> boutons « Redémarrer » et « Éteindre » de la page Cluster.
 
 ## 1. En une phrase
 
@@ -219,7 +219,7 @@ voisine comprise. C'est la seule écriture permise entre les deux machines.
 
 | PR | Branche | État |
 |---|---|---|
-| #17 Boutons d'alimentation du cluster | `claude/project-thread-nyr932` | Ouverte. Redémarrer / éteindre chaque machine depuis la page Cluster. Après merge : rebuild sur les deux, puis `apply.py` + unités `gb10-reboot.*` et `gb10-poweroff.*` avec `sudo` sur les deux, test « ⏳ alimentation » du changelog. |
+| #17 Boutons d'alimentation du cluster | `claude/project-thread-nyr932` | **Mergée** 2027-01-01. Redémarrer / éteindre chaque machine depuis la page Cluster. Rebuild sur les deux GB10 après le merge ; reste à installer par Lionel : `apply.py` + unités `gb10-reboot.*` et `gb10-poweroff.*` avec `sudo` sur les deux, test « ⏳ alimentation » du changelog. |
 | #16 Cluster de deux GB10 | `claude/project-thread-nyr932` | **Mergée** 2027-01-01 (`eeca82a`), déployée sur les deux GB10 (`main`). Page « Cluster », relais `peer`, règle `cluster-health`. Installée depuis la branche sur les deux GB10 le 2026-12-31 (`.env` en place), essai concluant. Reste à voir : un vrai modèle réparti et le trafic RDMA. |
 | #15 Espace disque + redémarrage | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`6d53e02`). Lot 1 MyDGX, point 8 (dernier). Répartition du disque racine dans la carte Storage (`du` horaire dans `dgx-health.py`) + carte « Reboot » (`apply.py --reboot`, unités `gb10-reboot.*`). Après merge : réinstaller `dgx-health.py`/`.service` et `apply.py`, installer les unités, jouer le test « ⏳ espace disque et redémarrage ». |
 | #14 Journal d'activité | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`945def5`). Lot 1 MyDGX, point 7. Middleware d'audit + carte « Activity log » en bas de la page GB10. Rebuild seul, aucun fichier hôte. |
