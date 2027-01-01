@@ -9,7 +9,7 @@ const http = require('http');
 const { readPorts, withRates, portKey } = require('./clusterlink');
 const { identify, readWorkloads } = require('./workloads');
 const { configError, createRelay } = require('./peer');
-const { parsePeers, normalize, fetchPeer, buildChecks, spanning } = require('./cluster');
+const { parsePeers, normalize, fetchPeer, localPower, peerPower, buildChecks, spanning } = require('./cluster');
 
 const TOKEN = 'a'.repeat(64);
 
@@ -131,6 +131,39 @@ test('relay: token, single route, upstream failure', async (t) => {
   relay.close();
   relay.closeAllConnections();
   assert.match((await fetchPeer({ host: '127.0.0.1', port }, TOKEN)).error, /relay is not running|connection was cut/);
+});
+
+test('power: only the three actions go through the relay, with the token', async (t) => {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'cluster-power-'));
+  const hits = [];
+  const app = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      hits.push(`${req.method} ${req.url} ${raw}`);
+      const r = localPower(JSON.parse(raw).action, state);
+      res.writeHead(r.code);
+      res.end(JSON.stringify(r.body));
+    });
+  });
+  const relay = createRelay({ token: TOKEN, upstream: `http://127.0.0.1:${await listen(app)}/api/cluster/node` });
+  const port = await listen(relay);
+  t.after(() => { relay.close(); app.close(); relay.closeAllConnections(); app.closeAllConnections(); });
+  const peer = { host: '127.0.0.1', port };
+
+  assert.strictEqual((await peerPower(peer, 'wrong', 'poweroff')).code, 502);
+  const raw = (p, method) => fetch(`http://127.0.0.1:${port}${p}`, { method, headers: { Authorization: `Bearer ${TOKEN}` } }).then((r) => r.status);
+  assert.strictEqual(await raw('/power/halt', 'POST'), 404);
+  assert.strictEqual(await raw('/power/poweroff', 'GET'), 404);
+  assert.deepStrictEqual(hits, []);
+
+  assert.strictEqual((await peerPower(peer, TOKEN, 'poweroff')).code, 202);
+  assert.ok(fs.existsSync(path.join(state, 'poweroff.request')));
+  const again = await peerPower(peer, TOKEN, 'reboot');
+  assert.deepStrictEqual([again.code, again.body.error], [409, 'A shutdown is already in progress']);
+  assert.strictEqual((await peerPower(peer, TOKEN, 'cancel')).code, 200);
+  assert.ok(!fs.existsSync(path.join(state, 'poweroff.request')));
+  assert.match(hits[0], /^POST \/api\/cluster\/node\/power /);
 });
 
 test('a hostile or empty peer answer still has the full shape', () => {

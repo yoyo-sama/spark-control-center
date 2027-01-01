@@ -21,6 +21,8 @@ const ACTIONS = [
   ['POST', /^\/api\/gb10\/memory\/drop-caches$/, 'Page cache drop requested', () => 'GB10'],
   ['POST', /^\/api\/gb10\/reboot$/, 'Reboot requested', () => 'GB10'],
   ['POST', /^\/api\/gb10\/reboot\/cancel$/, 'Reboot cancelled', () => 'GB10'],
+  ['POST', /^\/api\/cluster\/power$/, 'Cluster power action', () => null],
+  ['POST', /^\/api\/cluster\/node\/power$/, 'Power action from the cluster peer', () => 'GB10'],
   ['POST', /^\/api\/containers\/([^/]+)\/start$/, 'Container started', (m) => m[1]],
   ['POST', /^\/api\/containers\/([^/]+)\/stop$/, 'Container stopped', (m) => m[1]],
   ['POST', /^\/api\/containers\/([^/]+)\/restart$/, 'Container restarted', (m) => m[1]],
@@ -54,6 +56,10 @@ function detailFor(method, p, body, responseBody) {
     d.repo = stripCredentials(body.repo);
     if (typeof body.branch === 'string') d.branch = body.branch.slice(0, 100);
     if (typeof body.name === 'string') d.name = body.name.slice(0, 100);
+  }
+  if (p.startsWith('/api/cluster/') && body) {
+    if (typeof body.action === 'string') d.action = body.action.slice(0, 20);
+    if (typeof body.address === 'string') d.machine = body.address.slice(0, 100);
   }
   if (responseBody && typeof responseBody === 'object') {
     if (typeof responseBody.backup === 'string') d.backup = responseBody.backup;

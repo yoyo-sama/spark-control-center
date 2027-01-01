@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { readRebootStatus, requestReboot, cancelReboot } = require('./reboot');
+const { readRebootStatus, requestReboot, cancelReboot, requestPower, cancelPower, powerSummary } = require('./reboot');
 
 const NOW = Date.parse('2026-12-11T22:00:00Z');
 const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'reboot-'));
@@ -50,4 +50,18 @@ test('cancel before the host took the request just removes it; nothing to cancel
   assert.strictEqual(cancelReboot(d), false);
   result(d, { status: 'nonsense' });
   assert.strictEqual(readRebootStatus(d).last, null);
+});
+
+test('shutdown has its own files, and excludes a reboot', () => {
+  const d = dir();
+  assert.strictEqual(powerSummary(d), null);
+  requestPower(d, 'poweroff');
+  assert.ok(fs.existsSync(path.join(d, 'poweroff.request')) && !fs.existsSync(path.join(d, 'reboot.request')));
+  assert.throws(() => requestPower(d, 'reboot'), { code: 'PENDING' });
+  assert.deepStrictEqual([powerSummary(d).kind, powerSummary(d).state], ['poweroff', 'pending']);
+  assert.strictEqual(powerSummary(d, Date.now() + 3 * 60e3).state, 'stuck');
+  assert.strictEqual(cancelPower(d, 'reboot'), false);
+  assert.strictEqual(cancelPower(d, 'poweroff'), true);
+  result(d, { status: 'skipped', detail: 'x', updatedAt: new Date(NOW - 30e3).toISOString() });
+  assert.deepStrictEqual(powerSummary(d, NOW), { kind: 'reboot', state: 'skipped', detail: 'x', ageSeconds: 30 });
 });

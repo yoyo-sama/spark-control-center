@@ -629,6 +629,7 @@ export interface ClusterStatus {
   }[];
   workloads: { engine: string; model: string | null; name?: string | null; nodes: number | null; rank: number | null; role: string | null; container: string | null }[];
   problems: { label: string; status: 'warning' | 'critical'; value: string }[];
+  power: { kind: 'reboot' | 'poweroff'; state: string | null; detail: string | null; ageSeconds: number | null } | null;
 }
 
 export interface ClusterNode {

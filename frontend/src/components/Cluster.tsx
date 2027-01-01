@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Cable, GitCompareArrows, Loader2, Server, Share2 } from 'lucide-react';
+import { Cable, GitCompareArrows, Loader2, Power, RotateCw, Server, Share2 } from 'lucide-react';
+import ConfirmModal from './ConfirmModal';
 import type { ClusterInfo, ClusterNode, ClusterStatus } from '../types';
 
 const DOT = { ok: 'bg-emerald-500', warning: 'bg-amber-500', critical: 'bg-red-500', unknown: 'bg-zinc-400' };
@@ -42,7 +43,109 @@ function workloadLabel(w: ClusterStatus['workloads'][number]): string {
   return [w.engine, w.name ?? w.model].filter(Boolean).join(' · ');
 }
 
-function NodeCard({ node, local }: { node: ClusterNode; local: boolean }) {
+type PowerAction = 'reboot' | 'poweroff' | 'cancel';
+const NOUN = { reboot: 'Reboot', poweroff: 'Shutdown' };
+
+// Reboot / shut down one machine. The work is done by that machine's own root unit, which
+// first waits for its GPU to be idle and cool: progress comes back with the cluster status.
+function PowerRow({ node, local, onDone }: { node: ClusterNode; local: boolean; onDone: () => void }) {
+  const [confirming, setConfirming] = useState<'reboot' | 'poweroff' | null>(null);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const s = node.status;
+  if (!s) return null;
+  const name = s.hostname ?? (local ? 'this machine' : node.address);
+  const p = s.power;
+  const busy = !!p && (p.state === 'pending' || p.state === 'waiting');
+  const leaving = !!p && (p.state === 'rebooting' || p.state === 'stopping') && (p.ageSeconds ?? 999) < 90;
+  const unit = p ? `gb10-${p.kind}.path` : '';
+
+  const send = async (action: PowerAction) => {
+    setConfirming(null);
+    setError(null);
+    setSending(true);
+    try {
+      const res = await fetch('/api/cluster/power', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ address: node.address, action, confirm: action }),
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `HTTP ${res.status}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+    setSending(false);
+    onDone();
+  };
+
+  const button =
+    'px-3 h-8 rounded-lg border border-line text-xs font-medium inline-flex items-center gap-1.5 hover:bg-hover transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/20';
+  const engines = s.workloads.map(workloadLabel);
+
+  return (
+    <div className="mt-3 pt-3 border-t border-line">
+      <div className="flex items-center gap-2 flex-wrap">
+        {busy || p?.state === 'stuck' ? (
+          <button className={button} disabled={sending} onClick={() => send('cancel')}>
+            Cancel {NOUN[p!.kind].toLowerCase()}
+          </button>
+        ) : (
+          <>
+            <button className={button} disabled={sending || leaving} onClick={() => setConfirming('reboot')}>
+              <RotateCw size={13} strokeWidth={2} />
+              Reboot
+            </button>
+            <button
+              className={`${button} text-red-600 dark:text-red-400`}
+              disabled={sending || leaving}
+              onClick={() => setConfirming('poweroff')}
+            >
+              <Power size={13} strokeWidth={2} />
+              Shut down
+            </button>
+          </>
+        )}
+      </div>
+      {p && (busy || leaving) && (
+        <p className="mt-2 text-xs text-muted">
+          {p.state === 'pending' && `${NOUN[p.kind]} requested, waiting for the machine to take it…`}
+          {p.state === 'waiting' && `${NOUN[p.kind]}: waiting for the GPU to be idle and cool, 5 minutes at most.`}
+          {leaving && (p.kind === 'reboot' ? 'Rebooting. It comes back by itself in a few minutes.' : 'Shutting down.')}
+        </p>
+      )}
+      {p?.state === 'stuck' && (
+        <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
+          {name} did not take the request: <code className="font-mono">{unit}</code> is probably not installed there
+          (README, “GB10 tuning”). Cancel it to clear it.
+        </p>
+      )}
+      {p && (p.state === 'failed' || p.state === 'skipped') && (p.ageSeconds ?? 999) < 600 && (
+        <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
+          {NOUN[p.kind]} {p.state === 'failed' ? 'failed' : 'refused by the machine'}: {p.detail}
+        </p>
+      )}
+      {error && <p className="mt-2 text-xs text-red-600 dark:text-red-400">{error}</p>}
+      {confirming && (
+        <ConfirmModal
+          title={confirming === 'reboot' ? `Reboot ${name}?` : `Shut down ${name}?`}
+          message={[
+            engines.length ? `This stops ${engines.join(', ')} and everything else running on it.` : 'Everything running on it stops.',
+            'The machine first waits for its GPU to be idle and cool, 5 minutes at most; you can cancel meanwhile.',
+            confirming === 'poweroff' ? 'To start it again, someone has to press its power button.' : '',
+            local ? 'This page is served by this machine and goes away with it.' : '',
+          ]
+            .filter(Boolean)
+            .join(' ')}
+          confirmLabel={confirming === 'reboot' ? 'Reboot' : 'Shut down'}
+          onConfirm={() => send(confirming)}
+          onCancel={() => setConfirming(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+function NodeCard({ node, local, onDone }: { node: ClusterNode; local: boolean; onDone: () => void }) {
   const s = node.status;
   return (
     <div className={card}>
@@ -96,6 +199,7 @@ function NodeCard({ node, local }: { node: ClusterNode; local: boolean }) {
               ))}
             </div>
           )}
+          <PowerRow node={node} local={local} onDone={onDone} />
         </>
       )}
     </div>
@@ -206,10 +310,11 @@ function ChecksCard({ info }: { info: ClusterInfo }) {
   );
 }
 
-// Read-only view of the GB10 cluster: machines, link, differences, distributed models.
+// The GB10 cluster: machines (with reboot / shutdown), link, differences, distributed models.
 export default function Cluster() {
   const [info, setInfo] = useState<ClusterInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [tick, setTick] = useState(0); // bumped after an action to reload at once
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
@@ -233,7 +338,7 @@ export default function Cluster() {
       stopped = true;
       clearTimeout(timer);
     };
-  }, []);
+  }, [tick]);
 
   return (
     <div className="p-6 lg:p-8">
@@ -252,7 +357,7 @@ export default function Cluster() {
           )}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
             {info.nodes.map((n, i) => (
-              <NodeCard key={n.address} node={n} local={i === 0} />
+              <NodeCard key={n.address} node={n} local={i === 0} onDone={() => setTick((t) => t + 1)} />
             ))}
           </div>
           <LinkCard nodes={info.nodes} />

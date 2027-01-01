@@ -2,8 +2,8 @@
 
 > Document de passation : tout ce qu'un autre assistant (ou un humain) doit savoir pour reprendre le projet
 > à froid. **À tenir à jour à chaque changement notable** (voir `CLAUDE.md`).
-> Dernière mise à jour : 2027-01-01, avec la PR #16 (au-dessus de `main` = `6d53e02`) :
-> prise en charge du cluster de deux GB10.
+> Dernière mise à jour : 2027-01-01, sur `main` = `eeca82a` (merge de la PR #16, cluster) ;
+> branche `claude/project-thread-nyr932` = boutons « Redémarrer » et « Éteindre » de la page Cluster.
 
 ## 1. En une phrase
 
@@ -88,7 +88,8 @@ frontend/src/
 host/
   gb10-tuning/  apply.py (+ test_apply.py), gb10-tuning.path/.service, gb10-thermal-monitor.service,
                 gb10-drop-caches.path/.service (apply.py --drop-caches, à la demande),
-                gb10-reboot.path/.service (apply.py --reboot : attend GPU calme puis systemctl reboot)
+                gb10-reboot.path/.service (apply.py --reboot : attend GPU calme puis systemctl reboot),
+                gb10-poweroff.path/.service (apply.py --poweroff : même attente puis systemctl poweroff)
   dgx-updates/  dgx-updates.sh + .service + .timer (horaire)
   dgx-health/   dgx-health.py (+ test_dgx_health.py) + .service + .timer (15 min, du horaire) → health.json
   nvme-smart/   nvme-smart.py (+ test_nvme_smart.py) + .service + .timer (15 min) → nvme-smart.json
@@ -116,8 +117,10 @@ host/
 ### Cluster (machine ↔ machine)
 
 L'app reste sur `127.0.0.1`. Le service `peer` (réseau hôte, sans montage ni privilège) écoute sur
-`CLUSTER_BIND:8082` et ne répond qu'à `GET /status` avec `CLUSTER_TOKEN`, en relisant
-`http://127.0.0.1:8081/api/cluster/node`. L'app interroge `CLUSTER_PEERS`. Lecture seule dans les deux sens.
+`CLUSTER_BIND:8082` et n'accepte, avec `CLUSTER_TOKEN`, que `GET /status` (relit
+`http://127.0.0.1:8081/api/cluster/node`) et `POST /power/{reboot,poweroff,cancel}` (→ `…/node/power`, mêmes
+fichiers de demande que la carte « Reboot »). L'app interroge `CLUSTER_PEERS`. L'extinction a ses propres
+fichiers (`poweroff.*`) : un ancien `apply.py` ne peut pas la prendre pour un redémarrage.
 Pas de `ports:` lié à l'adresse du câble : Docker refuserait de démarrer le conteneur câble débranché, le
 relais réessaie toutes les 10 s. Les lignes de commande des moteurs ne sortent jamais (clés d'API possibles).
 
@@ -209,11 +212,15 @@ purgés après 7 jours ; pas de SQLite, l'image reste en Node 20.
 **Autres** : pas d'authentification en v1 (bind localhost, pas de CORS, WebSocket filtré sur `Origin`) ;
 conteneur non privilégié ; défaut plafond GPU 2100 MHz, CPU 3000 MHz suggéré.
 
-## 7. État actuel (2026-12-31)
+**Cluster** (Lionel, 2027-01-01) : boutons redémarrer et éteindre sur **chaque** machine depuis la page Cluster,
+voisine comprise. C'est la seule écriture permise entre les deux machines.
+
+## 7. État actuel (2027-01-01)
 
 | PR | Branche | État |
 |---|---|---|
-| #16 Cluster de deux GB10 | `claude/project-thread-nyr932` | **Mergée** 2027-01-01. Page « Cluster », relais `peer`, règle `cluster-health`. Installée depuis la branche sur les deux GB10 le 2026-12-31 (`.env` en place), essai concluant. Les deux machines repassent sur `main` après le merge. Reste à voir : un vrai modèle réparti et le trafic RDMA. |
+| #PRNUM Boutons d'alimentation du cluster | `claude/project-thread-nyr932` | Ouverte. Redémarrer / éteindre chaque machine depuis la page Cluster. Après merge : rebuild sur les deux, puis `apply.py` + unités `gb10-reboot.*` et `gb10-poweroff.*` avec `sudo` sur les deux, test « ⏳ alimentation » du changelog. |
+| #16 Cluster de deux GB10 | `claude/project-thread-nyr932` | **Mergée** 2027-01-01 (`eeca82a`), déployée sur les deux GB10 (`main`). Page « Cluster », relais `peer`, règle `cluster-health`. Installée depuis la branche sur les deux GB10 le 2026-12-31 (`.env` en place), essai concluant. Reste à voir : un vrai modèle réparti et le trafic RDMA. |
 | #15 Espace disque + redémarrage | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`6d53e02`). Lot 1 MyDGX, point 8 (dernier). Répartition du disque racine dans la carte Storage (`du` horaire dans `dgx-health.py`) + carte « Reboot » (`apply.py --reboot`, unités `gb10-reboot.*`). Après merge : réinstaller `dgx-health.py`/`.service` et `apply.py`, installer les unités, jouer le test « ⏳ espace disque et redémarrage ». |
 | #14 Journal d'activité | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`945def5`). Lot 1 MyDGX, point 7. Middleware d'audit + carte « Activity log » en bas de la page GB10. Rebuild seul, aucun fichier hôte. |
 | #13 Firmware + historique | `claude/project-thread-yeefdq` | **Mergée** 2026-12-11 (`d149415`). Lot 1 MyDGX, points 5 et 6 (historique de télémétrie JSONL, volume `scc-data`, ajouté à la même PR). Carte « Firmware » (fwupd + mises à jour en attente, ConnectX via sysfs, versions installées repliables) + `GET /api/firmware` + règle `firmware-update-pending`. `dgx-health.py` étendu : le réinstaller après merge. |
@@ -240,8 +247,7 @@ checkout de `~/Téléchargements`) ; l'essentiel est repris dans le document de 
 
 ## 8. Travaux candidats
 
-- Cluster : agir sur la machine voisine depuis une seule interface (non décidé : ouvre un accès en écriture
-  entre les machines) ; lancer un modèle réparti depuis l'app ; mesurer le débit réel du lien.
+- Cluster : régler la machine voisine (plafonds, conteneurs) depuis une seule interface (non décidé) ; lancer un modèle réparti depuis l'app ; mesurer le débit réel du lien.
 - Scaffold de dev Docker (`docker-compose.dev.yml`).
 - Conflits de ports avec les **processus hôte** (étendre `hostports.js`, aujourd'hui limité aux conteneurs
   host-network ; la règle `container-port-conflict` existe déjà dans `rules.js`).

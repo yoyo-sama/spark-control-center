@@ -296,8 +296,11 @@ def drop_caches(state_dir, dry_run=False, meminfo_path="/proc/meminfo",
 # ecrit dans reboot.result ; reboot.cancel (depose par l'app) annule pendant l'attente.
 # Garde-fou : jamais deux redemarrages a moins de REBOOT_MIN_UPTIME_S de demarrage.
 REBOOT_REQUEST = "reboot.request"
+POWEROFF_REQUEST = "poweroff.request"
 REBOOT_RESULT = "reboot.result"
+POWEROFF_RESULT = "poweroff.result"
 REBOOT_CANCEL = "reboot.cancel"
+POWEROFF_CANCEL = "poweroff.cancel"
 REBOOT_MAX_WAIT_S = 300
 REBOOT_POLL_S = 5
 REBOOT_CALM_SAMPLES = 3
@@ -305,6 +308,10 @@ REBOOT_IDLE_UTIL_PCT = 10
 REBOOT_COOL_TEMP_C = 60
 REBOOT_MIN_UPTIME_S = 300
 REBOOT_ARGV = ["systemctl", "reboot"]
+# Extinction : meme deroulement, mais fichiers et unite a part (poweroff.request ->
+# gb10-poweroff.path -> --poweroff). Un champ "action" dans reboot.request ferait
+# redemarrer une machine dont l'apply.py est plus ancien que l'app.
+POWEROFF_ARGV = ["systemctl", "poweroff"]
 GPU_QUERY_ARGV = ["nvidia-smi", "--query-gpu=utilization.gpu,temperature.gpu,power.draw",
                   "--format=csv,noheader,nounits"]
 
@@ -345,15 +352,18 @@ def _calm(s):
 
 
 def safe_reboot(state_dir, dry_run=False, sample=sample_gpu, sleep=None, clock=None,
-                uptime=read_uptime, reboot_argv=None):
-    """Traite une demande de redemarrage ; retourne le resultat final (ou None sans demande)."""
+                uptime=read_uptime, reboot_argv=None, poweroff=False):
+    """Traite une demande de redemarrage ou d'extinction ; retourne le resultat final
+    (ou None sans demande)."""
     import time
     sleep = time.sleep if sleep is None else sleep
     clock = time.time if clock is None else clock
-    reboot_argv = REBOOT_ARGV if reboot_argv is None else reboot_argv
-    request_path = os.path.join(state_dir, REBOOT_REQUEST)
-    result_path = os.path.join(state_dir, REBOOT_RESULT)
-    cancel_path = os.path.join(state_dir, REBOOT_CANCEL)
+    if reboot_argv is None:
+        reboot_argv = POWEROFF_ARGV if poweroff else REBOOT_ARGV
+    word = "extinction" if poweroff else "redemarrage"
+    request_path = os.path.join(state_dir, POWEROFF_REQUEST if poweroff else REBOOT_REQUEST)
+    result_path = os.path.join(state_dir, POWEROFF_RESULT if poweroff else REBOOT_RESULT)
+    cancel_path = os.path.join(state_dir, POWEROFF_CANCEL if poweroff else REBOOT_CANCEL)
     try:
         with open(request_path) as f:
             raw = f.read(4096)
@@ -388,7 +398,8 @@ def safe_reboot(state_dir, dry_run=False, sample=sample_gpu, sleep=None, clock=N
     if rid is None:
         return save(status="skipped", detail="demande invalide (id attendu [a-z0-9-]{1,64})")
     up = uptime()
-    if up is not None and up < REBOOT_MIN_UPTIME_S:
+    # Garde-fou contre une boucle de redemarrages : sans objet pour une extinction.
+    if not poweroff and up is not None and up < REBOOT_MIN_UPTIME_S:
         return save(status="skipped", detail="machine demarree il y a moins de %d s" % REBOOT_MIN_UPTIME_S)
 
     calm = 0
@@ -409,7 +420,7 @@ def safe_reboot(state_dir, dry_run=False, sample=sample_gpu, sleep=None, clock=N
         if calm >= REBOOT_CALM_SAMPLES:
             break
         if clock() - start >= REBOOT_MAX_WAIT_S:
-            reason = "GPU toujours actif ou chaud apres %d s, redemarrage quand meme" % REBOOT_MAX_WAIT_S
+            reason = "GPU toujours actif ou chaud apres %d s, %s quand meme" % (REBOOT_MAX_WAIT_S, word)
             break
         save(status="waiting", gpu=s,
              detail="attente : GPU <= %d %% et <= %d C (%d/%d)" % (
@@ -418,7 +429,7 @@ def safe_reboot(state_dir, dry_run=False, sample=sample_gpu, sleep=None, clock=N
 
     if dry_run:
         return save(status="done", gpu=s, detail="dry-run : %s ; %s non execute" % (reason, " ".join(reboot_argv)))
-    save(status="rebooting", gpu=s, detail="%s ; %s" % (reason, " ".join(reboot_argv)))
+    save(status="stopping" if poweroff else "rebooting", gpu=s, detail="%s ; %s" % (reason, " ".join(reboot_argv)))
     try:
         os.sync()
         p = subprocess.run(reboot_argv, capture_output=True, text=True, timeout=60, check=False)
@@ -445,6 +456,10 @@ def main():
 
     if "--reboot" in sys.argv[1:]:
         safe_reboot(state_dir, dry_run=dry_run)
+        return
+
+    if "--poweroff" in sys.argv[1:]:
+        safe_reboot(state_dir, dry_run=dry_run, poweroff=True)
         return
 
     try:

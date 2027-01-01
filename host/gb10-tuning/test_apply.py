@@ -272,4 +272,31 @@ r = apply.safe_reboot(sd, sample=lambda: cool, sleep=lambda s: None, uptime=lamb
                       reboot_argv=["/bin/false"])
 assert r["status"] == "failed", r
 
+# --- cas 15 : extinction, memes etapes mais fichiers distincts du redemarrage
+assert apply.POWEROFF_ARGV == ["systemctl", "poweroff"]
+off = os.path.join(sd, "poweroff.request")
+
+
+def run_off(samples, **kw):
+    it = iter(samples)
+    return apply.safe_reboot(sd, sample=lambda: next(it, samples[-1]), sleep=lambda s: None,
+                             reboot_argv=["/bin/touch", marker], poweroff=True, **kw)
+
+
+open(req, "w").write(json.dumps({"id": "r-10"}))
+assert run_off([cool]) is None and os.path.exists(req)  # une demande de redemarrage n'eteint pas
+os.unlink(req)
+open(off, "w").write(json.dumps({"id": "p-1"}))
+assert apply.safe_reboot(sd) is None and os.path.exists(off)  # et l'inverse ne redemarre pas
+r = run_off([cool], uptime=lambda: 60.0)  # possible juste apres un demarrage
+assert r["status"] == "stopping" and os.path.exists(marker) and not os.path.exists(off), r
+assert json.load(open(os.path.join(sd, "poweroff.result")))["id"] == "p-1"
+os.unlink(marker)
+open(off, "w").write(json.dumps({"id": "p-2"}))
+r = run_off([cool], dry_run=True)
+assert r["status"] == "done" and not os.path.exists(marker), r
+open(off, "w").write(json.dumps({"id": "../x"}))
+r = run_off([cool])
+assert r["status"] == "skipped" and not os.path.exists(marker), r
+
 print("OK - tous les tests passent")

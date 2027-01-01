@@ -73,8 +73,8 @@ services:
 
   # Relais de cluster, démarré seulement avec COMPOSE_PROFILES=cluster : le seul composant que
   # l'autre GB10 peut joindre. L'app, sans authentification et liée à docker.sock, reste sur
-  # 127.0.0.1. Ce relais n'a ni montage, ni privilège : il répond à une seule requête en
-  # lecture seule, avec jeton. Réseau de l'hôte, car l'adresse du câble n'existe que quand il
+  # 127.0.0.1. Ce relais n'a ni montage, ni privilège : il ne sait que donner l'état
+  # de la machine et demander son redémarrage ou son extinction, avec jeton. Réseau de l'hôte, car l'adresse du câble n'existe que quand il
   # est branché : le relais réessaie, là où un `ports:` empêcherait le conteneur de démarrer.
   peer:
     build: .

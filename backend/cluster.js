@@ -1,8 +1,11 @@
 // GB10 cluster view: this machine and its peer(s) side by side, the ConnectX link between
 // them, their version / setting differences, and the models spread over both.
-// Read-only in both directions: nothing here changes either machine.
-//   GET /api/cluster/node  this machine's own status (what peer.js relays to the peer)
-//   GET /api/cluster       own status + each peer's, fetched through ITS peer.js
+// The only actions are reboot and shutdown (Lionel, 2027-01-01), on either machine, applied
+// by each host's own root unit (see reboot.js); everything else is read-only.
+//   GET  /api/cluster/node        this machine's own status (what peer.js relays to the peer)
+//   POST /api/cluster/node/power  { action, confirm } on this machine (relayed too)
+//   GET  /api/cluster             own status + each peer's, fetched through ITS peer.js
+//   POST /api/cluster/power       { address, action, confirm } on any listed machine
 // Settings (.env): CLUSTER_PEERS=ip[:port],...  CLUSTER_TOKEN=<shared secret>
 const express = require('express');
 const fs = require('fs');
@@ -15,6 +18,7 @@ const cpufreq = require('./cpufreq');
 const health = require('./health');
 const { FULL_SPEED_MBPS, readPorts, withRates } = require('./clusterlink');
 const { readWorkloads } = require('./workloads');
+const power = require('./reboot');
 
 const router = express.Router();
 const docker = new Docker({ socketPath: '/var/run/docker.sock' });
@@ -22,6 +26,8 @@ const docker = new Docker({ socketPath: '/var/run/docker.sock' });
 const DEFAULT_PORT = 8082;
 const MAX_BODY = 256 * 1024;
 const TIMEOUT_MS = 5000; // the Insights page waits for this too
+const STATE_DIR = process.env.GB10_STATE_DIR || '/etc/gb10-tuning';
+const ACTIONS = ['reboot', 'poweroff', 'cancel'];
 const HOST_SYS = () => process.env.HOST_SYS || '/host/sys';
 
 // "192.168.100.11, 192.168.101.12:9000" -> { peers: [{ host, port }], invalid: [...] }
@@ -53,7 +59,7 @@ function readLink(network) {
 
 function gpuCap() {
   try {
-    const s = JSON.parse(fs.readFileSync(path.join(process.env.GB10_STATE_DIR || '/etc/gb10-tuning', 'state.json'), 'utf8'));
+    const s = JSON.parse(fs.readFileSync(path.join(STATE_DIR, 'state.json'), 'utf8'));
     return Number.isInteger(s.gpuClockLimitMhz) ? s.gpuClockLimitMhz : null;
   } catch {
     return null;
@@ -107,7 +113,9 @@ async function _nodeStatus() {
     problems: checks.filter((c) => c.status === 'warning' || c.status === 'critical').map((c) => ({ label: c.label, status: c.status, value: c.value })),
   };
 }
-const nodeStatus = memo(_nodeStatus, 4000);
+const slowStatus = memo(_nodeStatus, 4000);
+// Power progress is two small files: always fresh, so that a click shows at once.
+const nodeStatus = async () => ({ ...(await slowStatus()), power: power.powerSummary(STATE_DIR) });
 
 // --- peers ---
 
@@ -148,6 +156,9 @@ function normalize(raw) {
       role: ['head', 'worker', 'node'].includes(w.role) ? w.role : null,
       container: str(w.container),
     })),
+    power: r.power && typeof r.power === 'object' && power.KINDS.includes(r.power.kind)
+      ? { kind: r.power.kind, state: str(r.power.state, 20), detail: str(r.power.detail, 300), ageSeconds: num(r.power.ageSeconds) }
+      : null,
     problems: arr(r.problems, 30).map((p) => ({ label: str(p.label) || '?', status: p.status === 'critical' ? 'critical' : 'warning', value: str(p.value) || '' })),
   };
 }
@@ -173,8 +184,10 @@ function explain(err) {
   return err instanceof SyntaxError ? 'Unreadable answer' : code || err.message;
 }
 
+const addressOf = ({ host, port }) => (port === DEFAULT_PORT ? host : `${host}:${port}`);
+
 async function fetchPeer({ host, port }, token, timeoutMs = TIMEOUT_MS) {
-  const address = port === DEFAULT_PORT ? host : `${host}:${port}`;
+  const address = addressOf({ host, port });
   const fail = (error) => ({ address, ok: false, error, status: null });
   try {
     const res = await fetch(`http://${host}:${port}/status`, {
@@ -189,6 +202,46 @@ async function fetchPeer({ host, port }, token, timeoutMs = TIMEOUT_MS) {
   } catch (err) {
     return fail(explain(err));
   }
+}
+
+// --- reboot / shutdown ---
+
+// Returns { code, body } like an HTTP answer, for this machine.
+function localPower(action, stateDir = STATE_DIR) {
+  try {
+    if (action === 'cancel') {
+      const done = power.KINDS.map((k) => power.cancelPower(stateDir, k)).some(Boolean);
+      return done ? { code: 200, body: { cancelled: true } } : { code: 409, body: { error: 'Nothing to cancel' } };
+    }
+    return { code: 202, body: { id: power.requestPower(stateDir, action) } };
+  } catch (err) {
+    if (err.code === 'PENDING') return { code: 409, body: { error: err.message } };
+    return { code: 500, body: { error: `Cannot write in ${stateDir}: ${err.message}` } };
+  }
+}
+
+async function peerPower({ host, port }, token, action, timeoutMs = TIMEOUT_MS) {
+  try {
+    const res = await fetch(`http://${host}:${port}/power/${action}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      redirect: 'error',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (res.status === 401) return { code: 502, body: { error: 'Token refused: CLUSTER_TOKEN differs between the two machines' } };
+    if (res.status === 404 || res.status === 502) return { code: 502, body: { error: 'The app on that machine is stopped or too old for this button: update it' } };
+    const answer = obj(await readCapped(res));
+    return { code: res.status, body: res.ok ? { ok: true } : { error: str(answer.error, 300) || `HTTP ${res.status}` } };
+  } catch (err) {
+    return { code: 502, body: { error: explain(err) } };
+  }
+}
+
+// { action, confirm } with confirm repeating the action: a stray POST does nothing.
+function badAction(body) {
+  const b = obj(body);
+  if (!ACTIONS.includes(b.action)) return 'Unknown action';
+  return b.confirm === b.action ? null : 'Missing confirmation';
 }
 
 // --- comparison ---
@@ -291,7 +344,7 @@ async function _collect() {
     spanning: spanning(nodes),
   };
 }
-const collect = memo(_collect, 4000);
+const collect = memo(_collect, 4000); // for the Insights
 
 const answer = (fn) => async (req, res) => {
   try {
@@ -301,6 +354,29 @@ const answer = (fn) => async (req, res) => {
   }
 };
 router.get('/node', answer(nodeStatus));
-router.get('/', answer(collect));
+router.get('/', answer(_collect)); // the page must see its own click: slow readings have their own cache
 
-module.exports = { router, collect, parsePeers, normalize, fetchPeer, buildChecks, spanning };
+router.post('/node/power', (req, res) => {
+  const bad = badAction(req.body);
+  if (bad) return res.status(400).json({ error: bad });
+  const { code, body } = localPower(req.body.action);
+  res.status(code).json(body);
+});
+
+router.post('/power', async (req, res) => {
+  const bad = badAction(req.body);
+  if (bad) return res.status(400).json({ error: bad });
+  const { address, action } = req.body;
+  let result;
+  if (address === 'local') {
+    result = localPower(action);
+  } else {
+    // Only a machine of the .env list, never an address of the caller's choosing.
+    const peer = parsePeers(process.env.CLUSTER_PEERS).peers.find((p) => addressOf(p) === address);
+    if (!peer) return res.status(404).json({ error: 'Unknown machine' });
+    result = await peerPower(peer, process.env.CLUSTER_TOKEN || '', action);
+  }
+  res.status(result.code).json(result.body);
+});
+
+module.exports = { router, collect, parsePeers, normalize, fetchPeer, localPower, peerPower, buildChecks, spanning };
